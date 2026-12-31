@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.0 — 2026-12-31
+
+- **Kategori sidebar berseksi** — Perpustakaan (Semua Aplikasi, Terpasang,
+  Belum Terpasang, **Pembaruan Tersedia**, **Baru Ditambah**, **Aplikasi
+  Terminal**), Sumber (AppImage, Flatpak, Tarball, Paket Native), dan
+  Sistem (Aplikasi Sistem, Perangkat & OS), masing-masing dengan badge
+  jumlah. Pembaruan Tersedia = versi perpustakaan berbeda dari yang
+  terpasang di sistem.
+- Meme Arch user di README: wajah setiap pengguna Arch melihat unduhan
+  hanya .deb/.rpm — alasan aplikasi ini dibuat.
+
 ## 2.9.0 — 2026-12-31
 
 - **Pasang Langsung tanpa konversi** — bila paket native sudah cocok

@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 APP_NAME = "Convert2Native"
-APP_VERSION = "2.9.0"
+APP_VERSION = "3.0.0"
 BUILD_EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or int(time.time())
 
 
@@ -2636,6 +2636,19 @@ def installed_status(name: str, family: str | None = None):
     return False, None
 
 
+def app_has_update(app: dict) -> bool:
+    """Versi di perpustakaan berbeda dari yang terpasang di sistem."""
+    if not app.get("installed") or not app.get("installed_version"):
+        return False
+    library = f"{app.get('version', '')}-{app.get('release', '1')}"
+    return library != str(app["installed_version"]).strip()
+
+
+def app_is_recent(app: dict, days: int = 7) -> bool:
+    stamp = app.get("updated_at") or app.get("added_at") or 0
+    return bool(stamp) and time.time() - stamp <= days * 86400
+
+
 def refresh_installed(apps: list, family: str | None = None) -> list:
     family = family or distro_family()
     for app in apps:
@@ -3127,6 +3140,10 @@ _EN = {
     "Belum Terpasang": "Not Installed", "Belum terpasang": "Not installed",
     "Aplikasi Sistem": "System Apps",
     "Paket Native": "Native Packages",
+    "Perpustakaan": "Library", "Sumber": "Source", "Sistem": "System",
+    "Pembaruan Tersedia": "Updates Available",
+    "Baru Ditambah": "Recently Added",
+    "Aplikasi Terminal": "Terminal Apps",
     "⚡ Pasang Langsung (tanpa konversi)": "⚡ Install Directly (no conversion)", "Perangkat & OS": "Device & OS",
     "Aplikasi": "Apps", "Sistem": "System",
     "+  Tambah Aplikasi": "+  Add App", "Tambah aplikasi": "Add app",
@@ -3134,7 +3151,7 @@ _EN = {
     "Cari aplikasi...": "Search apps...",
     "Kelola aplikasi Anda dengan mudah dan cepat":
         "Manage your apps easily and quickly",
-    ".tar.gz · AppImage · Flatpak · Native\n→ paket native terkelola":
+    ".tar.gz · AppImage · Flatpak\nNative → paket terkelola":
         ".tar.gz · AppImage · Flatpak\n→ managed native packages",
     "Tampilan: Grid": "View: Grid", "Tampilan: Daftar": "View: List",
     "Sortir: Nama A–Z": "Sort: Name A–Z", "Sortir: Terbaru": "Sort: Newest",
@@ -3623,20 +3640,31 @@ def run_gui(open_file: str | None = None) -> int:
     brand_text.pack(side="left", padx=(11, 0))
     tk.Label(brand_text, text=tr("convert2native"), bg=SIDEBAR, fg=TEXT,
              font=("Sans", 14, "bold")).pack(anchor="w")
-    tk.Label(brand_text, text=tr(".tar.gz · AppImage · Flatpak\n→ paket native terkelola"),
+    tk.Label(brand_text, text=tr(".tar.gz · AppImage · Flatpak\nNative → paket terkelola"),
              bg=SIDEBAR, fg=MUTED, font=("Sans", 8), justify="left").pack(anchor="w")
 
-    nav_items = [
-        ("all", "grid", "Semua Aplikasi", "#7db4ff"),
-        ("installed", "check", "Terpasang", GREEN),
-        ("not_installed", "clock", "Belum Terpasang", AMBER),
-        ("appimage", "cube", "AppImage", "#b8c7de"),
-        ("flatpak", "leaf", "Flatpak", GREEN),
-        ("tar", "doc", "Tarball", "#b8c7de"),
-        ("native", "cube", "Paket Native", "#e0a32e"),
-        ("system", "gear", "Aplikasi Sistem", "#b8c7de"),
-        ("device", "cpu", "Perangkat & OS", "#7db4ff"),
+    # Kategori sidebar berseksi: (seksi, [(key, ikon, label, warna), ...])
+    nav_sections = [
+        ("Perpustakaan", [
+            ("all", "grid", "Semua Aplikasi", "#7db4ff"),
+            ("installed", "check", "Terpasang", GREEN),
+            ("not_installed", "clock", "Belum Terpasang", AMBER),
+            ("updates", "refresh", "Pembaruan Tersedia", "#e5488c"),
+            ("recent", "download", "Baru Ditambah", "#2bb3a3"),
+            ("terminal", "play", "Aplikasi Terminal", "#b8c7de"),
+        ]),
+        ("Sumber", [
+            ("appimage", "cube", "AppImage", "#b8c7de"),
+            ("flatpak", "leaf", "Flatpak", GREEN),
+            ("tar", "doc", "Tarball", "#b8c7de"),
+            ("native", "archive", "Paket Native", "#e0a32e"),
+        ]),
+        ("Sistem", [
+            ("system", "gear", "Aplikasi Sistem", "#b8c7de"),
+            ("device", "cpu", "Perangkat & OS", "#7db4ff"),
+        ]),
     ]
+    nav_items = [item for _section, items in nav_sections for item in items]
 
     def nav_count(key):
         apps = state["apps"]
@@ -3652,6 +3680,12 @@ def run_gui(open_file: str | None = None) -> int:
             return None
         if key == "native":
             return sum(1 for a in apps if a.get("kind") in NATIVE_KINDS)
+        if key == "updates":
+            return sum(1 for a in apps if app_has_update(a))
+        if key == "recent":
+            return sum(1 for a in apps if app_is_recent(a))
+        if key == "terminal":
+            return sum(1 for a in apps if a.get("terminal"))
         return sum(1 for a in apps if a.get("kind") == key)
     nav_canvases = {}
 
@@ -3664,18 +3698,18 @@ def run_gui(open_file: str | None = None) -> int:
         width = int(canvas["width"])
         canvas.delete("all")
         if selected or focused:
-            rounded_rect(canvas, 2, 2, width - 2, 44, 11,
+            rounded_rect(canvas, 2, 2, width - 2, 38, 11,
                          fill=ACCENT if selected else CARD,
                          outline="#9cc4ff" if focused else "", width=2)
         if state["compact"]:
-            draw_icon(canvas, icon, width / 2, 23, 20,
+            draw_icon(canvas, icon, width / 2, 20, 20,
                       "white" if selected else icon_color)
             return
-        draw_icon(canvas, icon, 24, 23, 19,
+        draw_icon(canvas, icon, 24, 20, 19,
                   "white" if selected else icon_color)
         count = nav_count(key)
         label_font = ("Sans", 10, "bold" if selected else "normal")
-        canvas.create_text(48, 23,
+        canvas.create_text(48, 20,
                            text=fit_text(label, label_font, width - 84),
                            anchor="w", fill="white" if selected else TEXT,
                            font=label_font)
@@ -3683,9 +3717,9 @@ def run_gui(open_file: str | None = None) -> int:
             return
         badge = str(count)
         badge_w = max(26, len(badge) * 8 + 14)
-        rounded_rect(canvas, width - badge_w - 10, 13, width - 10, 33, 10,
+        rounded_rect(canvas, width - badge_w - 10, 10, width - 10, 30, 10,
                      fill="#3d7fe0" if selected else PANEL, outline="")
-        canvas.create_text(width - badge_w / 2 - 10, 23, text=badge,
+        canvas.create_text(width - badge_w / 2 - 10, 20, text=badge,
                            fill="white" if selected else MUTED,
                            font=("Sans", 10, "bold"))
 
@@ -3697,21 +3731,25 @@ def run_gui(open_file: str | None = None) -> int:
         render()
 
     nav_separators = []
-    for key, _icon, _label, _color in nav_items:
-        canvas = tk.Canvas(sidebar, width=224, height=46, bg=SIDEBAR,
-                           highlightthickness=0, cursor="hand2", takefocus=1)
-        canvas.pack(padx=14, pady=2, anchor="w")
-        canvas.bind("<Button-1>",
-                    lambda e, k=key, c=canvas: (c.focus_set(), set_filter(k)))
-        canvas.bind("<Return>", lambda e, k=key: set_filter(k))
-        canvas.bind("<space>", lambda e, k=key: set_filter(k))
-        canvas.bind("<FocusIn>", lambda e, k=key: draw_nav(k))
-        canvas.bind("<FocusOut>", lambda e, k=key: draw_nav(k))
-        nav_canvases[key] = canvas
-        if key in ("not_installed", "tar", "system"):
-            separator = tk.Frame(sidebar, bg=BORDER, height=1)
-            separator.pack(fill="x", padx=22, pady=10)
-            nav_separators.append(separator)
+    nav_section_labels = []
+    for section, items in nav_sections:
+        header = tk.Label(sidebar, text=tr(section).upper(), bg=SIDEBAR,
+                          fg=FAINT, font=("Sans", 8, "bold"))
+        header.pack(anchor="w", padx=22, pady=(12, 3))
+        nav_section_labels.append(header)
+        for key, _icon, _label, _color in items:
+            canvas = tk.Canvas(sidebar, width=224, height=40, bg=SIDEBAR,
+                               highlightthickness=0, cursor="hand2",
+                               takefocus=1)
+            canvas.pack(padx=14, pady=1, anchor="w")
+            canvas.bind("<Button-1>",
+                        lambda e, k=key, c=canvas: (c.focus_set(),
+                                                    set_filter(k)))
+            canvas.bind("<Return>", lambda e, k=key: set_filter(k))
+            canvas.bind("<space>", lambda e, k=key: set_filter(k))
+            canvas.bind("<FocusIn>", lambda e, k=key: draw_nav(k))
+            canvas.bind("<FocusOut>", lambda e, k=key: draw_nav(k))
+            nav_canvases[key] = canvas
 
     # dekorasi lingkaran + pill distro di bawah sidebar
     deco = tk.Canvas(sidebar, width=254, height=150, bg=SIDEBAR,
@@ -3972,6 +4010,12 @@ def run_gui(open_file: str | None = None) -> int:
             if key == "not_installed" and app.get("installed"):
                 continue
             if key == "native" and app.get("kind") not in NATIVE_KINDS:
+                continue
+            if key == "updates" and not app_has_update(app):
+                continue
+            if key == "recent" and not app_is_recent(app):
+                continue
+            if key == "terminal" and not app.get("terminal"):
                 continue
             if key in KIND_LABEL and key != "system" and app.get("kind") != key:
                 continue
@@ -5366,6 +5410,10 @@ def run_gui(open_file: str | None = None) -> int:
                 canvas.configure(width=52 if compact else 224)
             for separator in nav_separators:
                 separator.pack_configure(padx=14 if compact else 22)
+            for header, (section, _items) in zip(nav_section_labels,
+                                                 nav_sections):
+                header.configure(
+                    text="" if compact else tr(section).upper())
             if compact:
                 brand_text.pack_forget()
                 deco.pack_forget()

@@ -40,6 +40,12 @@ distro with Python 3.10+ — no `dpkg-deb`, `rpmbuild`, or `makepkg` needed.
 | Updates | re-extract manually | swap file manually | Flatpak only | ✓ tracked, rollback to previous version |
 | Works without extra runtime | ✓ | ✓ | ✗ | ✓ |
 
+![Arch user seeing only .deb and .rpm downloads](docs/meme-arch-user.jpg)
+
+*Every Arch user, every download page. Convert2Native exists so this
+face never happens again — that `.deb` becomes a `.pkg.tar.zst` in one
+click.*
+
 Native wins because the **package manager owns the app**: it knows every
 file, every dependency, and every version — so nothing is left behind,
 nothing silently breaks, and one library (this app) manages everything you

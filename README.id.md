@@ -40,6 +40,12 @@ punya Python 3.10+ — tidak perlu `dpkg-deb`, `rpmbuild`, atau `makepkg`.
 | Pembaruan | ekstrak ulang manual | tukar berkas manual | hanya Flatpak | ✓ tercatat, rollback ke versi lama |
 | Jalan tanpa runtime tambahan | ✓ | ✓ | ✗ | ✓ |
 
+![Pengguna Arch melihat unduhan hanya .deb dan .rpm](docs/meme-arch-user.jpg)
+
+*Setiap pengguna Arch, di setiap halaman unduhan. Convert2Native ada
+supaya wajah ini tidak terulang — `.deb` itu jadi `.pkg.tar.zst` dalam
+satu klik.*
+
 Native menang karena **package manager yang memiliki aplikasinya**: ia tahu
 setiap berkas, setiap dependensi, setiap versi — jadi tidak ada yang
 tertinggal, tidak ada yang diam-diam rusak, dan satu perpustakaan (aplikasi

@@ -417,5 +417,24 @@ class TestInstallNativeFile(unittest.TestCase):
                 pn.distro_family = original
 
 
+class TestCategories(unittest.TestCase):
+    def test_has_update(self):
+        self.assertTrue(pn.app_has_update(
+            {"installed": True, "installed_version": "1.0.0-1",
+             "version": "1.1.0", "release": "1"}))
+        self.assertFalse(pn.app_has_update(
+            {"installed": True, "installed_version": "1.1.0-1",
+             "version": "1.1.0", "release": "1"}))
+        self.assertFalse(pn.app_has_update(
+            {"installed": False, "installed_version": None,
+             "version": "1.1.0", "release": "1"}))
+
+    def test_is_recent(self):
+        import time as _time
+        self.assertTrue(pn.app_is_recent({"added_at": int(_time.time())}))
+        self.assertFalse(pn.app_is_recent(
+            {"added_at": int(_time.time()) - 30 * 86400}))
+
+
 if __name__ == "__main__":
     unittest.main()
