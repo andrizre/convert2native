@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.7.0 — 2026-12-31
+
+Audit kesiapan publikasi (detail di `docs/audit-publikasi-v2.7.0.md`):
+
+- **Perbaikan bug dialog error** — tiga lambda tertunda menangkap variabel
+  `except` yang sudah dihapus Python; dialog gagal pembaruan/instalasi/
+  konversi kini tampil benar. Kode bersih dari pyflakes/vulture.
+- **Buka berkas dari file manager** — `.tar.gz`/`.AppImage`/`.flatpak`
+  terdaftar sebagai MimeType; klik kanan → Buka dengan Convert2Native, atau
+  `convert2native berkas.tar.gz`, langsung ke dialog Tambah Aplikasi.
+- **Metadata AppStream** terpasang ke `/usr/share/metainfo/`; `.desktop`
+  dwibahasa.
+- **README dwibahasa** + badge + screenshot Dark Grey/English;
+  `SECURITY.md`, `CONTRIBUTING.md`, template issue; tarball source lengkap.
+
 ## 2.6.0 — 2026-12-31
 
 - **Wizard pertama kali dibuka** — pilih bahasa antarmuka

@@ -2,10 +2,14 @@
 Type=Application
 Name=Convert2Native
 GenericName=Konverter Paket Linux
+GenericName[en]=Linux Package Converter
 Comment=Ubah .tar.gz, .AppImage, dan .flatpak menjadi .deb, .rpm, dan .pkg.tar.zst
-Exec=convert2native %U
+Comment[en]=Turn .tar.gz, .AppImage, and .flatpak into .deb, .rpm, and .pkg.tar.zst
+Exec=convert2native %f
 Icon=convert2native
 Terminal=false
 Categories=Utility;Development;PackageManager;
 Keywords=deb;rpm;arch;appimage;flatpak;package;konversi;
 X-Packaged-By=Convert2Native
+MimeType=application/x-tar;application/gzip;application/x-compressed-tar;application/vnd.appimage;application/vnd.flatpak;
+StartupNotify=true

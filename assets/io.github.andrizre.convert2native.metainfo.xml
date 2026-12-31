@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.andrizre.convert2native</id>
+  <name>Convert2Native</name>
+  <summary>Turn .tar.gz, .AppImage, and .flatpak into native packages</summary>
+  <summary xml:lang="id">Ubah .tar.gz, .AppImage, dan .flatpak menjadi paket native</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      Convert2Native is a Gear Lever-style app manager for three sources at
+      once: it converts .tar.gz, .AppImage, and .flatpak files into native
+      .deb, .rpm, and .pkg.tar.zst packages, then manages them from one
+      library — install, run, remove, update, roll back, and see installed
+      status read directly from your distro package manager.
+    </p>
+    <p>
+      The package builders are written from scratch in pure Python, so it
+      runs on any distro with Python 3.10+ without dpkg-deb, rpmbuild, or
+      makepkg. The interface is available in English and Indonesian, with
+      Navy and Dark Grey themes.
+    </p>
+  </description>
+  <launchable type="desktop-id">convert2native.desktop</launchable>
+  <url type="homepage">https://github.com/andrizre/convert2native</url>
+  <url type="bugtracker">https://github.com/andrizre/convert2native/issues</url>
+  <developer id="io.github.andrizre">
+    <name>Rizky</name>
+  </developer>
+  <categories>
+    <category>Utility</category>
+    <category>PackageManager</category>
+  </categories>
+  <keywords>
+    <keyword>deb</keyword>
+    <keyword>rpm</keyword>
+    <keyword>arch</keyword>
+    <keyword>appimage</keyword>
+    <keyword>flatpak</keyword>
+    <keyword>package</keyword>
+    <keyword>converter</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="2.7.0" date="2026-12-31">
+      <description>
+        <p>Full audit for public release: fixed deferred error-dialog crashes, open package files from the file manager, AppStream metadata, bilingual README.</p>
+      </description>
+    </release>
+  </releases>
+</component>

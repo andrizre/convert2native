@@ -314,5 +314,20 @@ class TestSelfUpdate(unittest.TestCase):
         self.assertEqual(pn._update_asset(assets, None), ("", ""))
 
 
+class TestLanguageAndSettings(unittest.TestCase):
+    def test_tr_english_and_indonesian(self):
+        pn.set_language("en")
+        self.assertEqual(pn.tr("Semua Aplikasi"), "All Apps")
+        self.assertEqual(pn.tr("Pasang Pembaruan"), "Install Update")
+        pn.set_language("id")
+        self.assertEqual(pn.tr("Semua Aplikasi"), "Semua Aplikasi")
+
+    def test_auto_settings_defaults(self):
+        settings = pn.auto_settings()
+        self.assertEqual(settings["language"], "id")
+        self.assertEqual(settings["theme"], "navy")
+        self.assertFalse(settings["onboarded"])
+
+
 if __name__ == "__main__":
     unittest.main()

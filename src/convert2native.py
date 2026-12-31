@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 APP_NAME = "Convert2Native"
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.7.0"
 BUILD_EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or int(time.time())
 
 
@@ -2298,12 +2298,21 @@ def _split_deps(text: str) -> list:
 
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    commands = {"inspect", "convert", "list", "install", "uninstall",
+                "run", "remove", "info", "setup", "doctor", "update-check",
+                "update", "rollback", "install-command", "gui",
+                "-h", "--help", "--version"}
+    if argv and argv[0] not in commands and Path(argv[0]).is_file():
+        return run_gui(open_file=str(Path(argv[0]).resolve()))
     parser = argparse.ArgumentParser(
         prog="convert2native",
         description="Kelola aplikasi .tar.gz/.AppImage/.flatpak sebagai paket native "
                     ".deb/.rpm/.pkg.tar.zst")
     parser.add_argument("--version", action="version",
                         version=f"Convert2Native {APP_VERSION}")
+    # Berkas bebas (convert2native berkas.tar.gz) ditangani sebelum
+    # argparse agar tidak bentrok dengan subcommand.
     sub = parser.add_subparsers(dest="command")
 
     p_inspect = sub.add_parser("inspect", help="Lihat isi & tebakan metadata tanpa mengemas")
@@ -2725,10 +2734,10 @@ KIND_LABEL = {"appimage": "AppImage", "flatpak": "Flatpak", "tar": "Tarball",
               "system": "Sistem"}
 
 
-def run_gui() -> int:
+def run_gui(open_file: str | None = None) -> int:
     import threading
     import tkinter as tk
-    from tkinter import filedialog, font as tkfont, messagebox, ttk
+    from tkinter import filedialog, font as tkfont, ttk
 
     ui_settings = load_settings()
     set_language(ui_settings.get("language", "id"))
@@ -3527,9 +3536,10 @@ def run_gui() -> int:
                     result = self_update(
                         log=lambda m: root.after(0, lambda: set_status(m)))
                 except Exception as exc:
+                    message = str(exc)
                     root.after(0, lambda: (
-                        set_status(f"Pembaruan gagal: {exc}"),
-                        show_message("Pembaruan gagal", str(exc))))
+                        set_status(f"Pembaruan gagal: {message}"),
+                        show_message("Pembaruan gagal", message)))
                     return
                 finally:
                     update_state["busy"] = False
@@ -4024,7 +4034,8 @@ def run_gui() -> int:
                 if after:
                     root.after(0, after)
             except ConvertError as exc:
-                root.after(0, lambda: show_message("Gagal", str(exc)))
+                message = str(exc)
+                root.after(0, lambda: show_message("Gagal", message))
                 set_status(f"Gagal: {exc}")
             finally:
                 state["busy"] = False
@@ -4602,9 +4613,10 @@ def run_gui() -> int:
                     dialog.after(0, done)
                 except ConvertError as exc:
                     log(f"Gagal: {exc}")
+                    message = str(exc)
                     dialog.after(0, lambda: (
                         set_busy(False),
-                        show_message("Konversi gagal", str(exc),
+                        show_message("Konversi gagal", message,
                                      parent=dialog)))
 
             threading.Thread(target=work, daemon=True).start()
@@ -4703,7 +4715,9 @@ def run_gui() -> int:
             root.dnd_bind("<<Drop>>", on_drop)
         except Exception:
             pass
-    if os.environ.get("CONVERT2NATIVE_OPEN_ADD"):
+    if open_file:
+        root.after(400, lambda: open_add_dialog(source_path=open_file))
+    elif os.environ.get("CONVERT2NATIVE_OPEN_ADD"):
         root.after(600, open_add_dialog)
     def first_run_wizard():
         """Pilihan bahasa + tema saat pertama kali aplikasi dibuka."""

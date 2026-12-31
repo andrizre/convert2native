@@ -1,5 +1,17 @@
 # Convert2Native
 
+[![Release](https://img.shields.io/github/v/release/andrizre/convert2native)](https://github.com/andrizre/convert2native/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org)
+
+> **English:** Convert2Native is a Gear Lever-style app manager that turns
+> **`.tar.gz`**, **`.AppImage`**, and **`.flatpak`** files into native
+> **`.deb`**, **`.rpm`**, and **`.pkg.tar.zst`** packages, then manages them
+> from one library (install, run, remove, update, roll back). Pure Python,
+> no third-party dependencies, English/Indonesian interface, Navy/Dark Grey
+> themes, one-click self-update. Install with the one-liner below or grab a
+> package from [Releases](https://github.com/andrizre/convert2native/releases).
+
 Aplikasi Linux pengelola aplikasi ala Gear Lever — tapi untuk tiga sumber
 sekaligus: **`.tar.gz`**, **`.AppImage`**, dan **`.flatpak`** diubah menjadi
 paket native, lalu dikelola dari satu perpustakaan (pasang, jalankan, copot,
@@ -17,6 +29,8 @@ punya Python 3.10+ — tidak perlu `dpkg-deb`, `rpmbuild`, atau `makepkg`.
 
 ![Tampilan convert2native](convert2native-gui.png)
 
+![English + Dark Grey](convert2native-dark-grey.png)
+
 ## Pasang Convert2Native
 
 Satu perintah (mendeteksi distro, mengunduh paket terbaru dari GitHub
@@ -31,13 +45,13 @@ Atau unduh paketnya manual dari
 
 ```bash
 # Debian/Ubuntu
-sudo apt install ./convert2native_2.6.0-1_all.deb
+sudo apt install ./convert2native_2.7.0-1_all.deb
 
 # Fedora/RHEL
-sudo dnf install ./convert2native-2.6.0-1.noarch.rpm
+sudo dnf install ./convert2native-2.7.0-1.noarch.rpm
 
 # Arch
-sudo pacman -U convert2native-2.6.0-1-any.pkg.tar.zst
+sudo pacman -U convert2native-2.7.0-1-any.pkg.tar.zst
 ```
 
 Copot: `sudo apt remove convert2native` / `sudo dnf remove convert2native` /
@@ -66,6 +80,7 @@ convert2native setup            # setup ulang pengaturan otomatis
 convert2native install-command  # tampilkan perintah install satu baris
 convert2native doctor           # cek alat eksternal + perintah pasangnya
 convert2native update-check     # cek pembaruan di GitHub
+convert2native update           # unduh + pasang pembaruan langsung
 convert2native rollback <nama>  # pasang kembali versi lama dari riwayat
 ```
 
@@ -77,6 +92,14 @@ Jalankan `convert2native` dari menu aplikasi atau terminal. Tampilannya
 perpustakaan aplikasi berbentuk grid kartu berikon dengan sidebar saringan
 (Semua / Terpasang / Belum Terpasang / AppImage / Flatpak / Tarball /
 Aplikasi Sistem) dan pencarian.
+
+Saat pertama dibuka, wizard meminta pilihan **bahasa** (Bahasa Indonesia /
+English) dan **tema** (Navy / Dark Grey); bisa diganti lagi di kartu
+*Tampilan & Bahasa* pada halaman Perangkat & OS. Pembaruan dipasang langsung
+dari aplikasi: **Perangkat & OS → Cek Pembaruan → Pasang Pembaruan**
+(unduh + verifikasi SHA256 + pasang). Berkas `.tar.gz`/`.AppImage`/`.flatpak`
+juga bisa dibuka dari file manager (klik kanan → Buka dengan Convert2Native)
+atau `convert2native berkas.tar.gz`.
 
 Klik **+ Tambah Aplikasi**, pilih berkas sumber — metadata (nama, versi,
 arsitektur, dependensi) terisi otomatis dari isi berkasnya — periksa/ubah
@@ -174,6 +197,11 @@ python3 -m unittest discover -s tests   # tes
 Skrip packaging itu memakai Convert2Native sendiri (dogfooding): menyusun
 tarball layout rootfs lalu mengonversinya menjadi `.deb`, `.rpm`, dan
 `.pkg.tar.zst` sekaligus.
+
+## Kontribusi & keamanan
+
+Lihat `CONTRIBUTING.md` untuk pengembangan dan `SECURITY.md` untuk
+melaporkan kerentanan.
 
 ## Lisensi
 
