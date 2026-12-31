@@ -25,6 +25,19 @@ distro with Python 3.10+ — no `dpkg-deb`, `rpmbuild`, or `makepkg` needed.
 
 ![English + Dark Grey theme](convert2native-dark-grey.png)
 
+## Table of contents
+
+- [Why Convert2Native?](#why-convert2native)
+- [How it works](#how-it-works)
+- **[Install](#install)** ⬅ start here
+- [Device & OS — automatic setup](#device--os--automatic-setup)
+- [How to use](#how-to-use)
+- [How each source is packed](#how-each-source-is-packed)
+- [Limitations to know](#limitations-to-know)
+- [Build from source](#build-from-source)
+- [Contributing & security](#contributing--security)
+- [License](#license)
+
 ## Why Convert2Native?
 
 > **In one sentence:** apps you download as `.tar.gz`, `.AppImage`, or
@@ -124,7 +137,7 @@ from the CLI). Maintainer scripts
 reported as a warning; unknown dependency names pass through unchanged with
 a warning so you can fix them in the dialog.
 
-## Install Convert2Native
+## Install
 
 One command (detects your distro, downloads the latest package from GitHub
 Release, verifies its SHA256, and installs it):

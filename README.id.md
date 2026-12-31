@@ -25,6 +25,19 @@ punya Python 3.10+ — tidak perlu `dpkg-deb`, `rpmbuild`, atau `makepkg`.
 
 ![English + Dark Grey](convert2native-dark-grey.png)
 
+## Daftar isi
+
+- [Kenapa Convert2Native dibuat?](#kenapa-convert2native-dibuat)
+- [Cara kerja](#cara-kerja)
+- **[Install](#install)** ⬅ mulai dari sini
+- [Perangkat & OS — setup otomatis](#perangkat--os--setup-otomatis)
+- [Cara pakai](#cara-pakai)
+- [Bagaimana tiap sumber dikemas](#bagaimana-tiap-sumber-dikemas)
+- [Batasan yang perlu diketahui](#batasan-yang-perlu-diketahui)
+- [Bangun dari source](#bangun-dari-source)
+- [Kontribusi & keamanan](#kontribusi--keamanan)
+- [Lisensi](#lisensi)
+
 ## Kenapa Convert2Native dibuat?
 
 > **Satu kalimat:** aplikasi yang kamu unduh sebagai `.tar.gz`, `.AppImage`,
@@ -128,7 +141,9 @@ dikonversi dan dilaporkan sebagai peringatan; nama dependensi yang belum
 dikenal diteruskan apa adanya dengan peringatan supaya bisa kamu perbaiki
 di dialog.
 
-## Pasang Convert2Native
+<a id="install"></a>
+
+## Install (Pasang Convert2Native)
 
 Satu perintah (mendeteksi distro, mengunduh paket terbaru dari GitHub
 Release, memverifikasi SHA256, lalu memasangnya):
