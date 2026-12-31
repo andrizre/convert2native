@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 APP_NAME = "Convert2Native"
-APP_VERSION = "2.4.1"
+APP_VERSION = "2.5.0"
 BUILD_EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or int(time.time())
 
 
@@ -1721,16 +1721,91 @@ def check_update(timeout: float = 6.0) -> dict:
             data = json.loads(response.read().decode("utf-8"))
     except Exception as exc:  # jaringan bisa saja tidak ada
         return {"current": APP_VERSION, "latest": None, "update": False,
-                "error": str(exc), "url": ""}
+                "error": str(exc), "url": "", "assets": {}}
     latest = str(data.get("tag_name", "")).lstrip("v")
 
     def parts(version):
         return tuple(int(p) if p.isdigit() else 0
                      for p in re.split(r"[.\-]", version))
 
+    assets = {a.get("name", ""): a.get("browser_download_url", "")
+              for a in data.get("assets", [])}
     return {"current": APP_VERSION, "latest": latest,
             "update": bool(latest) and parts(latest) > parts(APP_VERSION),
-            "error": "", "url": data.get("html_url", "")}
+            "error": "", "url": data.get("html_url", ""), "assets": assets}
+
+
+def _update_asset(assets: dict, family: str | None) -> tuple:
+    """Pilih aset paket convert2native untuk keluarga distro ini."""
+    suffix = {"deb": ".deb", "rpm": ".rpm", "pkg": ".pkg.tar.zst"}.get(family or "")
+    if not suffix:
+        return "", ""
+    for name, url in assets.items():
+        if name.startswith("convert2native") and name.endswith(suffix):
+            return name, url
+    return "", ""
+
+
+def self_update(log=lambda *_: None) -> dict:
+    """Pasang pembaruan convert2native langsung dari GitHub Release.
+
+    Unduh paket sesuai distro + SHA256SUMS, verifikasi fail-closed, lalu
+    pasang lewat package manager distro (pkexec/sudo bila perlu).
+    Mengembalikan hasil check_update; "installed" True bila terpasang.
+    """
+    import tempfile
+    import urllib.request
+
+    result = check_update()
+    result["installed"] = False
+    if result["error"]:
+        raise ConvertError(f"Tidak bisa memeriksa pembaruan: {result['error']}")
+    if not result["update"]:
+        log(f"convert2native {result['current']} sudah versi terbaru.")
+        return result
+    family = distro_family()
+    name, url = _update_asset(result.get("assets", {}), family)
+    sums_url = result.get("assets", {}).get("SHA256SUMS", "")
+    if not name or not url:
+        raise ConvertError(
+            f"Paket pembaruan untuk distro ini ({family or 'tidak dikenali'}) "
+            "tidak ada di rilis terbaru.")
+    if not sums_url:
+        raise ConvertError("SHA256SUMS tidak ada di rilis; pembaruan dibatalkan.")
+
+    def download(source_url: str, dest: Path):
+        request = urllib.request.Request(
+            source_url,
+            headers={"User-Agent": f"convert2native/{APP_VERSION}"})
+        with urllib.request.urlopen(request, timeout=120) as response, \
+                open(dest, "wb") as fh:
+            shutil.copyfileobj(response, fh, length=1024 * 256)
+
+    with tempfile.TemporaryDirectory(prefix="convert2native-update-") as tmp:
+        package = Path(tmp) / name
+        sums = Path(tmp) / "SHA256SUMS"
+        log(f"Mengunduh {name} (versi {result['latest']})…")
+        download(url, package)
+        download(sums_url, sums)
+        expected = ""
+        for line in sums.read_text(errors="replace").splitlines():
+            fields = line.split()
+            if len(fields) >= 2 and fields[1].lstrip("*") == name:
+                expected = fields[0].lower()
+        if not expected:
+            raise ConvertError(
+                f"Checksum {name} tidak ada di SHA256SUMS; dibatalkan.")
+        if sha256_file(package) != expected:
+            raise ConvertError(
+                "Checksum paket pembaruan tidak cocok; dibatalkan demi keamanan.")
+        log("Checksum SHA256 cocok. Memasang (mungkin meminta kata sandi admin)…")
+        entry = {"display_name": "convert2native",
+                 "packages": {family: str(package)}}
+        _run_privileged(install_command(entry),
+                        f"Memasang pembaruan {result['latest']}", log)
+    result["installed"] = True
+    log(f"convert2native {result['latest']} terpasang.")
+    return result
 
 
 def validate_package(path: Path, fmt: str) -> list:
@@ -2269,6 +2344,8 @@ def main(argv=None) -> int:
                    help="Cek kesiapan alat eksternal + perintah pasangnya")
     sub.add_parser("update-check",
                    help="Cek pembaruan convert2native di GitHub")
+    sub.add_parser("update",
+                   help="Unduh dan pasang pembaruan convert2native")
     p_rollback = sub.add_parser(
         "rollback", help="Pasang kembali versi lama dari riwayat")
     p_rollback.add_argument("name", help="Nama paket aplikasi")
@@ -2299,6 +2376,15 @@ def main(argv=None) -> int:
             print("Semua alat siap." if not missing else
                   f"{missing} alat belum terpasang (lihat perintah di atas).")
             return 0
+        if args.command == "update":
+            result = self_update(log=lambda m: print(m, file=sys.stderr))
+            if result["installed"]:
+                print(f"convert2native diperbarui: {result['current']} → "
+                      f"{result['latest']}. Jalankan ulang aplikasinya.")
+            else:
+                print(f"convert2native {result['current']} sudah versi "
+                      f"terbaru (rilis {result['latest']}).")
+            return 0
         if args.command == "update-check":
             result = check_update()
             if result["error"]:
@@ -2308,7 +2394,7 @@ def main(argv=None) -> int:
             if result["update"]:
                 print(f"Pembaruan tersedia: {result['current']} → "
                       f"{result['latest']}\n{result['url']}\n"
-                      f"Pasang: {self_install_command()}")
+                      "Pasang langsung: convert2native update")
             else:
                 print(f"convert2native {result['current']} — rilis terbaru "
                       f"di GitHub: {result['latest']}. Tidak ada pembaruan.")
@@ -3158,12 +3244,14 @@ def run_gui() -> int:
         install_card = tk.Frame(page, bg=CARD, highlightbackground=BORDER,
                                 highlightthickness=1)
         install_card.pack(fill="x", pady=(0, 14))
-        tk.Label(install_card, text="Pasang convert2native lewat command",
+        tk.Label(install_card, text="Pembaruan convert2native",
                  bg=CARD, fg=TEXT, font=("Sans", 14, "bold")).pack(
                      anchor="w", padx=18, pady=(14, 6))
         tk.Label(install_card,
-                 text="Satu perintah ini mendeteksi distro, mengunduh paket "
-                      "terbaru dari GitHub Release, dan memasangnya:",
+                 text="Klik Cek Pembaruan; bila ada versi baru, tombol "
+                      "Pasang Pembaruan muncul dan memasangnya langsung "
+                      "dari sini (unduh + verifikasi SHA256 + pasang). "
+                      "Perintah di bawah hanya cadangan untuk terminal:",
                  bg=CARD, fg=MUTED, font=("Sans", 11), wraplength=640,
                  justify="left").pack(anchor="w", padx=18)
         command_box = tk.Label(install_card, text=self_install_command(),
@@ -3193,27 +3281,90 @@ def run_gui() -> int:
         make_button(buttons, "Setup Ulang Otomatis", reapply_auto,
                     width=240, height=42, icon="refresh").pack(side="left")
 
+        update_state = {"latest": None, "busy": False}
+        install_update_btn = make_button(
+            buttons, "Pasang Pembaruan", lambda: do_self_update(),
+            bg=GREEN, fg="white", width=220, height=42, bold=True,
+            outline=GREEN, icon="download")
+
+        def do_self_update():
+            if update_state["busy"]:
+                return
+            latest = update_state["latest"]
+            if not ask_confirm(
+                    "Pasang pembaruan?",
+                    f"convert2native {APP_VERSION} akan diperbarui ke "
+                    f"{latest}. Paket diunduh dari GitHub Release, checksum "
+                    "SHA256 diverifikasi, lalu dipasang lewat package "
+                    "manager distro (mungkin meminta kata sandi admin). "
+                    "Aplikasi perlu dijalankan ulang sesudahnya.",
+                    "Ya, pasang"):
+                return
+            update_state["busy"] = True
+            set_status(f"Mengunduh pembaruan {latest}…")
+
+            def work():
+                try:
+                    result = self_update(
+                        log=lambda m: root.after(0, lambda: set_status(m)))
+                except Exception as exc:
+                    root.after(0, lambda: (
+                        set_status(f"Pembaruan gagal: {exc}"),
+                        show_message("Pembaruan gagal", str(exc))))
+                    return
+                finally:
+                    update_state["busy"] = False
+                if result["installed"]:
+                    def done():
+                        set_status(
+                            f"convert2native {result['latest']} terpasang.")
+                        if ask_confirm(
+                                "Pembaruan terpasang",
+                                f"convert2native {result['latest']} sudah "
+                                "terpasang. Jalankan ulang aplikasi sekarang "
+                                "untuk memakai versi baru?",
+                                "Jalankan ulang"):
+                            restart_app()
+                    root.after(0, done)
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def restart_app():
+            exe = shutil.which("convert2native") or sys.argv[0]
+            try:
+                os.execv(exe, [exe])
+            except OSError:
+                os.execv(sys.executable,
+                         [sys.executable, os.path.abspath(sys.argv[0])])
+
         def do_update_check():
             set_status("Memeriksa pembaruan di GitHub…")
 
             def work():
                 result = check_update()
-                if result["error"]:
-                    message = f"Gagal memeriksa pembaruan: {result['error']}"
-                elif result["update"]:
-                    message = (f"Pembaruan tersedia: {result['current']} → "
-                               f"{result['latest']} — pasang dengan perintah "
-                               "install di atas.")
-                else:
-                    message = (f"convert2native {result['current']} — rilis "
-                               f"terbaru {result['latest']}, tidak ada "
-                               "pembaruan.")
-                root.after(0, lambda: set_status(message))
+
+                def show():
+                    if result["error"]:
+                        set_status("Gagal memeriksa pembaruan: "
+                                   f"{result['error']}")
+                    elif result["update"]:
+                        update_state["latest"] = result["latest"]
+                        set_status(
+                            f"Pembaruan tersedia: {result['current']} → "
+                            f"{result['latest']} — klik Pasang Pembaruan.")
+                        install_update_btn.pack(side="left", padx=(10, 0))
+                    else:
+                        set_status(
+                            f"convert2native {result['current']} — rilis "
+                            f"terbaru {result['latest']}, tidak ada "
+                            "pembaruan.")
+
+                root.after(0, show)
 
             threading.Thread(target=work, daemon=True).start()
 
         make_button(buttons, "Cek Pembaruan", do_update_check,
-                    width=200, height=42, icon="download").pack(
+                    width=200, height=42, icon="refresh").pack(
                         side="left", padx=(10, 0))
 
     def render():

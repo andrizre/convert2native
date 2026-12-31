@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.5.0 — 2026-12-31
+
+- **Pasang pembaruan langsung dari aplikasi** — tombol Cek Pembaruan di
+  halaman Perangkat & OS kini memunculkan tombol **Pasang Pembaruan** bila
+  ada versi baru: paket sesuai distro diunduh dari GitHub Release, checksum
+  SHA256 diverifikasi (fail-closed), dipasang lewat package manager distro
+  (pkexec/sudo bila perlu), lalu aplikasi menawarkan jalankan ulang.
+  Perintah salin-tempel kini hanya cadangan untuk terminal.
+- CLI baru `convert2native update` melakukan hal yang sama dari terminal.
+
 ## 2.4.1 — 2026-12-31
 
 Perbaikan bug tampilan yang dilaporkan pengguna:

@@ -299,5 +299,20 @@ class TestSecurity(unittest.TestCase):
                 self.assertTrue(item["install"])
 
 
+class TestSelfUpdate(unittest.TestCase):
+    def test_update_asset_per_family(self):
+        assets = {
+            "convert2native_2.5.0-1_all.deb": "https://x/deb",
+            "convert2native-2.5.0-1.noarch.rpm": "https://x/rpm",
+            "convert2native-2.5.0-1-any.pkg.tar.zst": "https://x/pkg",
+            "convert2native-2.5.0-source.tar.gz": "https://x/src",
+            "SHA256SUMS": "https://x/sums",
+        }
+        self.assertEqual(pn._update_asset(assets, "deb")[1], "https://x/deb")
+        self.assertEqual(pn._update_asset(assets, "rpm")[1], "https://x/rpm")
+        self.assertEqual(pn._update_asset(assets, "pkg")[1], "https://x/pkg")
+        self.assertEqual(pn._update_asset(assets, None), ("", ""))
+
+
 if __name__ == "__main__":
     unittest.main()
