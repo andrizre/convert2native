@@ -25,6 +25,54 @@ punya Python 3.10+ — tidak perlu `dpkg-deb`, `rpmbuild`, atau `makepkg`.
 
 ![English + Dark Grey](convert2native-dark-grey.png)
 
+## Kenapa Convert2Native dibutuhkan?
+
+Banyak aplikasi Linux beredar di luar repositori distro: `.tar.gz` dari
+situs proyek, `.AppImage` dari GitHub Releases, atau bundle `.flatpak`.
+Dipakai apa adanya, semuanya punya gesekan:
+
+- **`.tar.gz`** — kamu ekstrak di suatu folder, menjalankan binary lewat
+  path, tanpa entri menu, tanpa ikon, tanpa copot bersih, tanpa cek
+  dependensi. Folder dihapus pun sisa-sisanya tertinggal.
+- **`.AppImage`** — satu berkas yang harus di-chmod +x dan kamu lacak
+  sendiri. Tanpa integrasi menu, tanpa catatan package manager, pembaruan
+  berarti tukar berkas manual. (Gear Lever menyelesaikan ini — tapi hanya
+  untuk AppImage.)
+- **`.flatpak`** — butuh runtime dan sandbox Flatpak; di sistem tanpa
+  Flatpak, atau bila aplikasinya ingin jadi paket sistem biasa, bundle-nya
+  saja tidak bisa dipasang.
+
+Convert2Native mengubah ketiganya menjadi **paket native** (`.deb`, `.rpm`,
+`.pkg.tar.zst`) supaya package manager distromu yang memilikinya: entri
+menu dan ikon terpasang, dependensi terdeklarasi, pasang/perbarui/copot
+tercatat seperti paket lain, copot bersih tanpa sisa. Satu perpustakaan
+mengelola semua aplikasi hasil konversi — status terpasang dibaca langsung
+dari dpkg/rpm/pacman, perbarui satu klik dari berkas baru, rollback ke
+versi sebelumnya.
+
+## Cara kerja
+
+```mermaid
+flowchart LR
+    A[".tar.gz"] --> D
+    B[".AppImage"] --> D
+    C[".flatpak"] --> D
+    D["Inspeksi<br/>nama, versi, arsitektur,<br/>ikon, dependensi ELF"] --> E["Bongkar aman<br/>tar: anti-traversal<br/>AppImage: unsquashfs<br/>Flatpak: checkout OSTree"]
+    E --> F["Susun rootfs<br/>/opt/&lt;name&gt; + wrapper /usr/bin<br/>entri menu + ikon"]
+    F --> G["Builder pure-Python<br/>(tanpa dpkg-deb/rpmbuild/makepkg)"]
+    G --> H[".deb"]
+    G --> I[".rpm"]
+    G --> J[".pkg.tar.zst"]
+    H --> K["Perpustakaan<br/>registry + riwayat"]
+    I --> K
+    J --> K
+    K --> L["Pasang / jalankan / perbarui /<br/>rollback / copot<br/>via apt · dnf · pacman"]
+```
+
+Dependensi dideteksi dari pustaka ELF `NEEDED` binary yang tidak ikut
+terbundel, lalu dipetakan ke nama paket tiap distro — jadi paket native-nya
+mendeklarasikan kebutuhannya, bukan gagal saat dijalankan.
+
 ## Pasang Convert2Native
 
 Satu perintah (mendeteksi distro, mengunduh paket terbaru dari GitHub

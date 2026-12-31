@@ -25,6 +25,52 @@ distro with Python 3.10+ — no `dpkg-deb`, `rpmbuild`, or `makepkg` needed.
 
 ![English + Dark Grey theme](convert2native-dark-grey.png)
 
+## Why Convert2Native?
+
+Linux software often ships outside your distro's repositories: a `.tar.gz`
+from a project website, an `.AppImage` from GitHub Releases, or a
+`.flatpak` bundle. Used as-is, each has friction:
+
+- **`.tar.gz`** — you extract it somewhere, run the binary by path, get no
+  menu entry, no icon, no clean uninstall, and no dependency check. Delete
+  the folder and leftovers stay behind.
+- **`.AppImage`** — a single file you must chmod +x and keep track of. No
+  menu integration by itself, no package-manager record, updates are manual
+  file swaps. (Gear Lever solves this — but only for AppImages.)
+- **`.flatpak`** — needs the Flatpak runtime and sandbox; on systems
+  without Flatpak, or where you want the app as a regular system package,
+  the bundle alone does not install.
+
+Convert2Native turns all three into **native packages** (`.deb`, `.rpm`,
+`.pkg.tar.zst`) so your distro package manager owns them: menu entry and
+icon installed, dependencies declared, install/update/remove tracked like
+any other package, clean uninstall with no leftovers. One library manages
+every converted app — installed status read live from dpkg/rpm/pacman,
+one-click update from a newer file, rollback to the previous version.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[".tar.gz"] --> D
+    B[".AppImage"] --> D
+    C[".flatpak"] --> D
+    D["Inspect<br/>name, version, arch,<br/>icon, ELF dependencies"] --> E["Unpack safely<br/>tar: traversal-proof<br/>AppImage: unsquashfs<br/>Flatpak: OSTree checkout"]
+    E --> F["Stage rootfs<br/>/opt/&lt;name&gt; + /usr/bin wrapper<br/>menu entry + icon"]
+    F --> G["Pure-Python builders<br/>(no dpkg-deb/rpmbuild/makepkg)"]
+    G --> H[".deb"]
+    G --> I[".rpm"]
+    G --> J[".pkg.tar.zst"]
+    H --> K["Library<br/>registry + history"]
+    I --> K
+    J --> K
+    K --> L["Install / run / update /<br/>rollback / remove<br/>via apt · dnf · pacman"]
+```
+
+Dependencies are detected from the binary's ELF `NEEDED` libraries that are
+not bundled, then mapped to each distro's package names — so the native
+package declares what it needs instead of failing at launch.
+
 ## Install Convert2Native
 
 One command (detects your distro, downloads the latest package from GitHub
