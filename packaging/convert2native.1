@@ -1,0 +1,64 @@
+.TH CONVERT2NATIVE 1 "2026" "Convert2Native 2.1.0" "User Commands"
+.SH NAME
+convert2native \- kelola aplikasi .tar.gz, .AppImage, dan .flatpak sebagai paket native .deb, .rpm, dan .pkg.tar.zst
+.SH SYNOPSIS
+.B convert2native
+.RB [ gui ]
+.br
+.B convert2native convert
+.I SUMBER
+.RB [ --format
+.IR deb,rpm,pkg ]
+.RB [ --out
+.IR FOLDER ]
+.RB [ opsi metadata ]
+.br
+.B convert2native inspect
+.I SUMBER
+.br
+.B convert2native list
+.RB [ --system ]
+.br
+.B convert2native
+.RB { install | uninstall | run | remove }
+.I NAMA
+.SH DESCRIPTION
+Convert2Native mengemas ulang aplikasi Linux dari tarball binary, AppImage, atau
+bundle Flatpak menjadi paket native Debian/Ubuntu (.deb), Fedora/RHEL (.rpm),
+dan Arch (.pkg.tar.zst), lengkap dengan entri menu, ikon, perintah di
+/usr/bin, dan dependensi yang dideteksi dari pustaka ELF yang dibutuhkan.
+Hasil konversi tercatat di perpustakaan
+(~/.local/share/convert2native/registry.json) dan bisa dipasang, dijalankan,
+dicopot, serta diperbarui dari GUI maupun CLI. Tanpa argumen, antarmuka
+grafis pengelola aplikasi dibuka.
+.SH OPTIONS
+.TP
+.B --format
+Format tujuan dipisah koma, atau \fBall\fR (default).
+.TP
+.B --out
+Folder hasil (default: folder saat ini).
+.TP
+.B --name, --version, --arch, --maintainer, --description, --homepage, --license
+Metadata paket; yang tidak diisi ditebak dari berkas sumber.
+.TP
+.B --depends-deb, --depends-rpm, --depends-pkg
+Dependensi tambahan per format, dipisah koma.
+.TP
+.B --terminal
+Tandai sebagai aplikasi terminal.
+.TP
+.B --no-auto-deps
+Matikan deteksi dependensi otomatis dari ELF.
+.TP
+.B --install
+Langsung pasang paket native untuk distro ini setelah konversi.
+.TP
+.B --no-register
+Jangan catat hasil konversi ke perpustakaan aplikasi.
+.SH NOTES
+Bundle .flatpak membutuhkan perintah ostree atau flatpak terpasang, dan
+runtime Flatpak tidak ikut terbundel ke paket native. Tarball harus berisi
+binary yang sudah jadi, bukan source code.
+.SH SEE ALSO
+dpkg-deb(1), rpm(8), pacman(8), flatpak(1)
