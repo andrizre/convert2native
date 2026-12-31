@@ -2,6 +2,22 @@
 |:---:|:---:|:---:|
 | [![Release](https://img.shields.io/github/v/release/andrizre/convert2native)](https://github.com/andrizre/convert2native/releases) | [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) | [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org) |
 
+## Daftar isi
+
+| # | Bagian | Isinya |
+|:---:|---|---|
+| 1 | [Kenapa Convert2Native dibuat?](#kenapa-convert2native-dibuat) | Masalahnya, meme, native vs lainnya |
+| 2 | [Cara kerja](#cara-kerja) | Diagram: sumber → inspeksi → bangun → kelola |
+| 3 | **[Install](#install)** ⬅ | Satu perintah, atau unduh per distro |
+| 4 | [Perangkat & OS](#perangkat--os--setup-otomatis) | Setup otomatis dari mesinmu |
+| 5 | [Cara pakai](#cara-pakai) | GUI, kategori, CLI |
+| 6 | [Bagaimana tiap sumber dikemas](#bagaimana-tiap-sumber-dikemas) | tar / AppImage / Flatpak / native |
+| 7 | [Batasan yang perlu diketahui](#batasan-yang-perlu-diketahui) | Batasan jujur |
+| 8 | [Bangun dari source](#bangun-dari-source) | Paket dogfooding |
+| 9 | [Kontribusi & keamanan](#kontribusi--keamanan) | Cara membantu, lapor masalah |
+| 10 | [Lisensi](#lisensi) | MIT |
+
+
 # Convert2Native
 
 **Bahasa Indonesia** · [English](README.md)
@@ -24,21 +40,6 @@ punya Python 3.10+ — tidak perlu `dpkg-deb`, `rpmbuild`, atau `makepkg`.
 ![Tampilan convert2native](convert2native-gui.png)
 
 ![English + Dark Grey](convert2native-dark-grey.png)
-
-## Daftar isi
-
-| # | Bagian | Isinya |
-|:---:|---|---|
-| 1 | [Kenapa Convert2Native dibuat?](#kenapa-convert2native-dibuat) | Masalahnya, meme, native vs lainnya |
-| 2 | [Cara kerja](#cara-kerja) | Diagram: sumber → inspeksi → bangun → kelola |
-| 3 | **[Install](#install)** ⬅ | Satu perintah, atau unduh per distro |
-| 4 | [Perangkat & OS](#perangkat--os--setup-otomatis) | Setup otomatis dari mesinmu |
-| 5 | [Cara pakai](#cara-pakai) | GUI, kategori, CLI |
-| 6 | [Bagaimana tiap sumber dikemas](#bagaimana-tiap-sumber-dikemas) | tar / AppImage / Flatpak / native |
-| 7 | [Batasan yang perlu diketahui](#batasan-yang-perlu-diketahui) | Batasan jujur |
-| 8 | [Bangun dari source](#bangun-dari-source) | Paket dogfooding |
-| 9 | [Kontribusi & keamanan](#kontribusi--keamanan) | Cara membantu, lapor masalah |
-| 10 | [Lisensi](#lisensi) | MIT |
 
 
 ## Kenapa Convert2Native dibuat?

@@ -2,6 +2,22 @@
 |:---:|:---:|:---:|
 | [![Release](https://img.shields.io/github/v/release/andrizre/convert2native)](https://github.com/andrizre/convert2native/releases) | [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) | [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org) |
 
+## Table of contents
+
+| # | Section | What's inside |
+|:---:|---|---|
+| 1 | [Why Convert2Native?](#why-convert2native) | The problem, the meme, native vs the rest |
+| 2 | [How it works](#how-it-works) | Diagram: source → inspect → build → manage |
+| 3 | **[Install](#install)** ⬅ | One command, or download per distro |
+| 4 | [Device & OS](#device--os--automatic-setup) | Automatic setup from your machine |
+| 5 | [How to use](#how-to-use) | GUI, categories, CLI |
+| 6 | [How each source is packed](#how-each-source-is-packed) | tar / AppImage / Flatpak / native |
+| 7 | [Limitations to know](#limitations-to-know) | Honest limits |
+| 8 | [Build from source](#build-from-source) | Dogfooding packages |
+| 9 | [Contributing & security](#contributing--security) | How to help, report issues |
+| 10 | [License](#license) | MIT |
+
+
 # Convert2Native
 
 [Bahasa Indonesia](README.id.md) · **English**
@@ -24,21 +40,6 @@ distro with Python 3.10+ — no `dpkg-deb`, `rpmbuild`, or `makepkg` needed.
 ![Convert2Native main window](convert2native-gui.png)
 
 ![English + Dark Grey theme](convert2native-dark-grey.png)
-
-## Table of contents
-
-| # | Section | What's inside |
-|:---:|---|---|
-| 1 | [Why Convert2Native?](#why-convert2native) | The problem, the meme, native vs the rest |
-| 2 | [How it works](#how-it-works) | Diagram: source → inspect → build → manage |
-| 3 | **[Install](#install)** ⬅ | One command, or download per distro |
-| 4 | [Device & OS](#device--os--automatic-setup) | Automatic setup from your machine |
-| 5 | [How to use](#how-to-use) | GUI, categories, CLI |
-| 6 | [How each source is packed](#how-each-source-is-packed) | tar / AppImage / Flatpak / native |
-| 7 | [Limitations to know](#limitations-to-know) | Honest limits |
-| 8 | [Build from source](#build-from-source) | Dogfooding packages |
-| 9 | [Contributing & security](#contributing--security) | How to help, report issues |
-| 10 | [License](#license) | MIT |
 
 
 ## Why Convert2Native?
