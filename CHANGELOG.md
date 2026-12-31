@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.0.1 — 2027-01-01
+
+Perbaikan audit v3.0.0:
+- **Pembaruan Tersedia tidak lagi false positive** — versi dibandingkan
+  terurut; sistem yang lebih baru dari perpustakaan bukan pembaruan
+  (memasang ulang justru downgrade).
+- **Pasang Langsung mencatat entri hanya setelah berhasil** — pembatalan
+  pkexec/sudo tidak meninggalkan entri yatim; `command` diambil dari
+  `Exec=` .desktop dan ikon dari `Icon=` tema sistem.
+- **Bongkar RPM streaming** — header dibaca dari berkas, payload
+  didekompresi + cpio dibongkar per potongan (berkas besar tidak masuk
+  RAM), guard `namesize` korup.
+- Nama camelCase panjang di panel detail dipecah di batas huruf kapital
+  ("Mister Download Manager"), pill distro tidak menyentuh tepi,
+  screenshot README diperbarui ke kategori berseksi, tes roundtrip
+  native skip rapi tanpa zstd. 28 unit test.
+
 ## 3.0.0 — 2026-12-31
 
 - **Kategori sidebar berseksi** — Perpustakaan (Semua Aplikasi, Terpasang,

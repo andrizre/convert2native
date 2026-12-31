@@ -331,6 +331,11 @@ class TestLanguageAndSettings(unittest.TestCase):
 
 class TestNativeToNative(unittest.TestCase):
     def _build_all(self, tmp):
+        if not pn.shutil.which("zstd"):
+            try:
+                import zstandard  # noqa: F401
+            except ImportError:
+                self.skipTest("zstd tidak tersedia")
         meta = pn.PackageMeta(name="halo", display_name="HaloApp",
                               version="1.2.3", arch="all",
                               maintainer="Tes <tes@contoh.id>",
@@ -434,6 +439,48 @@ class TestCategories(unittest.TestCase):
         self.assertTrue(pn.app_is_recent({"added_at": int(_time.time())}))
         self.assertFalse(pn.app_is_recent(
             {"added_at": int(_time.time()) - 30 * 86400}))
+
+
+class TestAudit301(unittest.TestCase):
+    def test_no_update_when_system_newer(self):
+        self.assertFalse(pn.app_has_update(
+            {"installed": True, "installed_version": "2.0.0-1",
+             "version": "1.0.0", "release": "1"}))
+        self.assertTrue(pn.app_has_update(
+            {"installed": True, "installed_version": "1.9.0-1",
+             "version": "1.10.0", "release": "1"}))
+
+    def test_cpio_namesize_zero_guard(self):
+        header = b"070701" + b"0" * 104
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(pn._extract_cpio(header, Path(tmp)), [])
+
+    def test_soft_wrap_camelcase(self):
+        self.assertEqual(pn.soft_wrap_name("MisterDownloadManager"),
+                         "Mister Download Manager")
+        self.assertEqual(pn.soft_wrap_name("Halo"), "Halo")
+
+    def test_install_native_no_entry_on_cancel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = pn.PackageMeta(name="halo", version="1.0.0", arch="all")
+            staging = Path(tmp) / "staging"
+            (staging / "usr/bin").mkdir(parents=True)
+            (staging / "usr/bin/halo").write_text("#!/bin/sh\n")
+            deb = Path(tmp) / meta.filename_for("deb")
+            pn.build_deb(meta, staging, pn.collect_files(staging), deb)
+            saved = (pn.distro_family, pn.install_app)
+            os.environ["CONVERT2NATIVE_HOME"] = str(Path(tmp) / "home")
+            try:
+                pn.distro_family = lambda *a, **k: "deb"
+                def cancelled(entry, log=lambda *_: None):
+                    raise pn.ConvertError("dibatalkan pengguna")
+                pn.install_app = cancelled
+                with self.assertRaises(pn.ConvertError):
+                    pn.install_native_file(deb)
+                self.assertEqual(pn.load_registry(), [])
+            finally:
+                pn.distro_family, pn.install_app = saved
+                os.environ.pop("CONVERT2NATIVE_HOME", None)
 
 
 if __name__ == "__main__":

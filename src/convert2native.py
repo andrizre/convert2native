@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 APP_NAME = "Convert2Native"
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.0.1"
 BUILD_EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or int(time.time())
 
 
@@ -806,6 +806,33 @@ def _split_version_release(value: str) -> tuple:
     return value or "1.0.0", "1"
 
 
+def _payload_stream(stream, compressor: str):
+    """Stream dekompresi payload RPM tanpa memuat seluruhnya ke RAM."""
+    compressor = (compressor or "gzip").lower()
+    if compressor in ("gzip", "gz", ""):
+        return gzip.GzipFile(fileobj=stream)
+    if compressor in ("xz", "lzma"):
+        import lzma
+        return lzma.LZMAFile(stream)
+    if compressor in ("bzip2", "bz2"):
+        import bz2
+        return bz2.BZ2File(stream)
+    if compressor in ("zstd", "zst"):
+        try:
+            import zstandard
+            return zstandard.ZstdDecompressor().stream_reader(stream)
+        except ImportError:
+            pass
+        zstd = shutil.which("zstd")
+        if not zstd:
+            raise ConvertError(
+                "Payload terkompresi zstd butuh perintah zstd untuk dibongkar.")
+        proc = subprocess.Popen([zstd, "-d", "-c"], stdin=stream,
+                                stdout=subprocess.PIPE)
+        return proc.stdout
+    raise ConvertError(f"Kompresor payload RPM tidak dikenal: {compressor}")
+
+
 def _decompress_payload(data: bytes, compressor: str) -> bytes:
     compressor = (compressor or "gzip").lower()
     if compressor in ("gzip", "gz", ""):
@@ -949,34 +976,52 @@ def _rpm_parse_header(data: bytes, offset: int) -> tuple:
     return values, store_at + store_size
 
 
-def _extract_cpio(data: bytes, dest: Path) -> list:
-    """Bongkar payload cpio newc (format payload RPM) dengan aman."""
+def _extract_cpio_stream(stream, dest: Path) -> list:
+    """Bongkar payload cpio newc dari stream (format payload RPM) aman.
+
+    Berkas besar disalin per potongan, tidak dimuat seluruhnya ke RAM.
+    """
     dest.mkdir(parents=True, exist_ok=True)
     dest_resolved = dest.resolve()
     warnings, skipped, deferred = [], 0, []
     offset = 0
-    while offset + 110 <= len(data):
-        header = data[offset:offset + 110]
-        if header[:6] not in (b"070701", b"070702"):
+    while True:
+        header = stream.read(110)
+        if len(header) < 110 or header[:6] not in (b"070701", b"070702"):
             break
-        fields = [int(header[6 + i * 8:14 + i * 8], 16) for i in range(13)]
+        try:
+            fields = [int(header[6 + i * 8:14 + i * 8], 16)
+                      for i in range(13)]
+        except ValueError:
+            break
         mode, filesize, namesize = fields[1], fields[6], fields[11]
-        name = data[offset + 110:offset + 110 + namesize - 1].decode(
-            "utf-8", "replace")
-        body_at = offset + 110 + namesize
-        body_at += (-body_at) % 4
-        body = data[body_at:body_at + filesize]
+        if namesize < 1 or namesize > 65536 or filesize < 0:
+            break
+        raw_name = stream.read(namesize)
+        if len(raw_name) < namesize:
+            break
+        name = raw_name[:-1].decode("utf-8", "replace")
+        offset += 110 + namesize
+        pad = (-offset) % 4
+        if pad:
+            stream.read(pad)
+            offset += pad
+        body_at = offset
         offset = body_at + filesize + ((-filesize) % 4)
         if name in ("TRAILER!!!", ""):
             break
         target = _safe_join(dest, name)
+        kind_bits = mode & 0o170000
         if target is None:
             skipped += 1
+            _skip_stream(stream, filesize + ((-filesize) % 4))
             continue
-        kind_bits = mode & 0o170000
         if kind_bits == 0o120000:          # symlink: buat paling akhir
+            body = stream.read(filesize)
+            _skip_stream(stream, (-filesize) % 4)
             deferred.append((target, body.decode("utf-8", "replace")))
         elif kind_bits == 0o040000:
+            _skip_stream(stream, filesize + ((-filesize) % 4))
             if not target.is_symlink():
                 target.mkdir(parents=True, exist_ok=True)
         elif kind_bits == 0o100000:
@@ -988,11 +1033,21 @@ def _extract_cpio(data: bytes, dest: Path) -> list:
                 parent = parent.parent
             if unsafe or target.is_symlink():
                 skipped += 1
+                _skip_stream(stream, filesize + ((-filesize) % 4))
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(body)
+            remaining = filesize
+            with open(target, "wb") as out:
+                while remaining > 0:
+                    chunk = stream.read(min(1 << 20, remaining))
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    remaining -= len(chunk)
+            _skip_stream(stream, (-filesize) % 4)
             os.chmod(target, mode & 0o7777 or 0o644)
-        # device/fifo/socket dilewati
+        else:                              # device/fifo/socket dilewati
+            _skip_stream(stream, filesize + ((-filesize) % 4))
     for target, linkname in deferred:
         if not os.path.isabs(linkname):
             resolved = (target.parent / linkname).resolve()
@@ -1008,19 +1063,48 @@ def _extract_cpio(data: bytes, dest: Path) -> list:
     return warnings
 
 
+def _skip_stream(stream, count: int):
+    while count > 0:
+        chunk = stream.read(min(1 << 20, count))
+        if not chunk:
+            return
+        count -= len(chunk)
+
+
+def _extract_cpio(data: bytes, dest: Path) -> list:
+    return _extract_cpio_stream(io.BytesIO(data), dest)
+
+
+def _read_rpm_header(stream):
+    """Baca satu header RPM dari stream; kembalikan (values, bytes_dibaca)."""
+    intro = stream.read(16)
+    if len(intro) < 16:
+        raise ConvertError("Header RPM terpotong.")
+    count, store_size = struct.unpack(">II", intro[8:16])
+    rest = stream.read(count * 16 + store_size)
+    if len(rest) < count * 16 + store_size:
+        raise ConvertError("Header RPM terpotong.")
+    values, _end = _rpm_parse_header(intro + rest, 0)
+    return values, 16 + len(rest)
+
+
 def extract_rpm(path: Path, dest: Path, log=lambda *_: None) -> Extracted:
-    data = path.read_bytes()
-    if len(data) < 96 or data[:4] != b"\xed\xab\xee\xdb":
-        raise ConvertError("Berkas .rpm tidak valid (lead RPM tidak ditemukan).")
-    _sig, offset = _rpm_parse_header(data, 96)
-    offset += (-offset) % 8                # signature header di-pad ke 8
-    header, offset = _rpm_parse_header(data, offset)
-    payload = data[offset:]
-    compressor = header.get(1125, "gzip")  # PAYLOADCOMPRESSOR
-    if isinstance(compressor, list):
-        compressor = compressor[0] if compressor else "gzip"
-    cpio = _decompress_payload(payload, compressor)
-    warnings = _extract_cpio(cpio, dest)
+    with open(path, "rb") as stream:
+        lead = stream.read(96)
+        if len(lead) < 96 or lead[:4] != b"\xed\xab\xee\xdb":
+            raise ConvertError(
+                "Berkas .rpm tidak valid (lead RPM tidak ditemukan).")
+        _sig, read = _read_rpm_header(stream)
+        offset = 96 + read
+        pad = (-offset) % 8                # signature header di-pad ke 8
+        if pad:
+            stream.read(pad)
+        header, _read = _read_rpm_header(stream)
+        compressor = header.get(1125, "gzip")  # PAYLOADCOMPRESSOR
+        if isinstance(compressor, list):
+            compressor = compressor[0] if compressor else "gzip"
+        warnings = _extract_cpio_stream(
+            _payload_stream(stream, compressor), dest)
     desktop, desktop_path = _find_desktop(dest)
     requires = header.get(1049, [])        # REQUIRENAME
     if isinstance(requires, str):
@@ -1948,6 +2032,7 @@ def inspect_source(source: Path, log=lambda *_: None) -> dict:
         return {
             "source": str(source),
             "kind": extracted.kind,
+            "desktop": extracted.desktop or {},
             "meta": asdict(meta),
             "files": len([e for e in entries if not e.is_dir]),
             "installed_size": sum(e.size for e in entries),
@@ -2636,12 +2721,30 @@ def installed_status(name: str, family: str | None = None):
     return False, None
 
 
+def _version_key(value: str) -> tuple:
+    """Kunci urut versi: potongan numerik dibandingkan sebagai angka."""
+    text = str(value).strip().split(":", 1)[-1]      # buang epoch
+    parts = re.split(r"[.\-_+~]", text)
+    key = []
+    for part in parts:
+        match = re.match(r"(\d+)(.*)", part)
+        if match:
+            key.append((1, int(match.group(1)), match.group(2)))
+        elif part:
+            key.append((0, 0, part))
+    return tuple(key)
+
+
 def app_has_update(app: dict) -> bool:
-    """Versi di perpustakaan berbeda dari yang terpasang di sistem."""
+    """True hanya bila versi perpustakaan LEBIH BARU dari yang terpasang.
+
+    Sistem yang sudah diperbarui lewat apt/pacman (lebih baru dari
+    perpustakaan) bukan pembaruan — memasang ulang justru downgrade.
+    """
     if not app.get("installed") or not app.get("installed_version"):
         return False
     library = f"{app.get('version', '')}-{app.get('release', '1')}"
-    return library != str(app["installed_version"]).strip()
+    return _version_key(library) > _version_key(app["installed_version"])
 
 
 def app_is_recent(app: dict, days: int = 7) -> bool:
@@ -2747,20 +2850,59 @@ def install_native_file(source: Path, log=lambda *_: None) -> dict:
             f"({distro_family() or 'tidak dikenali'}); konversi dulu ke "
             "format distro kamu.")
     meta = info["meta"]
+    desktop = info.get("desktop") or {}
+    # command dari .desktop (Exec), bukan tebakan usr/bin/<nama paket>
     command = ""
-    for sample in info.get("sample_files", []):
-        if sample == f"usr/bin/{meta['name']}":
-            command = f"/usr/bin/{meta['name']}"
+    exec_base = desktop_exec_basename(desktop.get("Exec", "")) \
+        if desktop.get("Exec") else ""
+    samples = info.get("sample_files", [])
+    for candidate in (exec_base, meta["name"]):
+        if not candidate:
+            continue
+        hit = next((s for s in samples
+                    if s in (f"usr/bin/{candidate}", f"bin/{candidate}")
+                    or s.startswith("opt/") and s.endswith("/" + candidate)),
+                   None)
+        if hit:
+            command = "/" + hit
             break
+    if not command and exec_base:
+        command = f"/usr/bin/{exec_base}"
+    # pasang DULU; entri perpustakaan hanya dicatat bila berhasil,
+    # supaya pembatalan pkexec tidak meninggalkan entri yatim.
+    pending = {
+        "name": meta["name"], "display_name": meta["display_name"],
+        "packages": {kind: str(source.resolve())},
+    }
+    log(f"Memasang {source.name} langsung tanpa konversi …")
+    install_app(pending, log=log)
     entry = register_app({
         "meta": meta, "kind": kind, "source": str(source),
         "results": [{"format": kind, "path": str(source.resolve())}],
-        "command": command, "icon": "",
+        "command": command,
+        "icon": find_system_icon(desktop.get("Icon", "")),
         "installed_size": info.get("installed_size", 0),
     })
-    log(f"Memasang {source.name} langsung tanpa konversi …")
-    install_app(entry, log=log)
     return entry
+
+
+def find_system_icon(icon_name: str) -> str:
+    """Cari berkas ikon tema sistem dari nama Icon= di .desktop."""
+    if not icon_name:
+        return ""
+    if icon_name.startswith("/") and Path(icon_name).is_file():
+        return icon_name
+    stem = Path(icon_name).stem
+    for base in (Path("/usr/share/icons/hicolor"),
+                 Path("/usr/share/pixmaps")):
+        if not base.is_dir():
+            continue
+        for pattern in (f"*/apps/{stem}.png", f"{stem}.png",
+                        f"*/apps/{stem}.svg", f"{stem}.svg"):
+            hits = sorted(base.glob(pattern))
+            if hits:
+                return str(hits[-1])
+    return ""
 
 
 def uninstall_app(entry: dict, log=lambda *_: None):
@@ -3312,6 +3454,13 @@ def set_language(language: str):
     _LANG = "en" if language == "en" else "id"
 
 
+def soft_wrap_name(name: str) -> str:
+    """Pecah nama camelCase panjang di batas huruf kapital untuk wrap."""
+    if " " in name or len(name) <= 16:
+        return name
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name)
+
+
 def tr(text):
     """Terjemahkan teks antarmuka ke bahasa terpilih (default Indonesia)."""
     if _LANG != "en" or not isinstance(text, str):
@@ -3759,7 +3908,7 @@ def run_gui(open_file: str | None = None) -> int:
     deco.create_oval(30, 95, 230, 275, fill="#14224a", outline="")
     rounded_rect(deco, 16, 104, 238, 140, 10, fill=PANEL, outline=BORDER)
     deco.create_text(34, 122, text=tr("ⓘ"), fill=MUTED, font=("Sans", 12))
-    deco.create_text(52, 122, text=f"Distro: {family_label}", anchor="w",
+    deco.create_text(52, 122, text=fit_text(f"Distro: {family_label}", ("Sans", 10, "bold"), 178), anchor="w",
                      fill=MUTED, font=("Sans", 10))
     deco.configure(cursor="hand2")
     deco.bind("<Button-1>", lambda e: set_filter("device")
@@ -4529,7 +4678,7 @@ def run_gui(open_file: str | None = None) -> int:
                            lambda e: detail_canvas.yview_scroll(1, "units"))
 
         title_font = tkfont.Font(family="Sans", size=18, weight="bold")
-        display_name = app["display_name"]
+        display_name = soft_wrap_name(app["display_name"])
         title_lines = [display_name]
         if title_font.measure(display_name) > 262:
             words = display_name.split()
