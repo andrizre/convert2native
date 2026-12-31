@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 APP_NAME = "Convert2Native"
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.6.0"
 BUILD_EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or int(time.time())
 
 
@@ -2014,6 +2014,9 @@ def auto_settings(info: dict | None = None) -> dict:
         "out_dir": str(Path.home() / "convert2native-hasil"),
         "install_after": False,
         "auto_deps": True,
+        "language": "id",
+        "theme": "navy",
+        "onboarded": False,
         "setup_done": True,
         "setup_family": family,
         "setup_os": info.get("os_name", ""),
@@ -2052,6 +2055,13 @@ def save_settings(settings: dict) -> None:
 def apply_auto_settings() -> tuple[dict, dict]:
     info = device_info()
     settings = auto_settings(info)
+    try:
+        saved = json.loads(settings_path().read_text(encoding="utf-8"))
+        for key in ("language", "theme", "onboarded"):
+            if key in saved:
+                settings[key] = saved[key]
+    except (OSError, ValueError):
+        pass
     save_settings(settings)
     return info, settings
 
@@ -2517,6 +2527,196 @@ def main(argv=None) -> int:
         return 1
 
 
+
+# --------------------------------------------------------------------------- #
+# Bahasa antarmuka (Indonesia / English)
+# --------------------------------------------------------------------------- #
+
+_LANG = "id"
+
+_EN = {
+    "Semua Aplikasi": "All Apps", "Terpasang": "Installed",
+    "Belum Terpasang": "Not Installed", "Belum terpasang": "Not installed",
+    "Aplikasi Sistem": "System Apps", "Perangkat & OS": "Device & OS",
+    "Aplikasi": "Apps", "Sistem": "System",
+    "+  Tambah Aplikasi": "+  Add App", "Tambah aplikasi": "Add app",
+    "Perbarui aplikasi": "Update app",
+    "Cari aplikasi...": "Search apps...",
+    "Kelola aplikasi Anda dengan mudah dan cepat":
+        "Manage your apps easily and quickly",
+    ".tar.gz · AppImage · Flatpak\n→ paket native terkelola":
+        ".tar.gz · AppImage · Flatpak\n→ managed native packages",
+    "Tampilan: Grid": "View: Grid", "Tampilan: Daftar": "View: List",
+    "Sortir: Nama A–Z": "Sort: Name A–Z", "Sortir: Terbaru": "Sort: Newest",
+    "Sortir: Ukuran": "Sort: Size",
+    "Siap digunakan": "Ready", "Distro:": "Distro:",
+    "distro tidak dikenal": "unknown distro",
+    "Perpustakaan masih kosong.\n\n1  Pilih berkas .tar.gz, .AppImage, atau .flatpak\n2  convert2native mengemasnya jadi paket native\n3  Pasang, jalankan, copot, dan perbarui dari sini":
+        "Your library is empty.\n\n1  Pick a .tar.gz, .AppImage, or .flatpak file\n2  convert2native packs it into a native package\n3  Install, run, remove, and update it from here",
+    "Tidak ada aplikasi pada saringan ini.": "No apps in this filter.",
+    "Tidak ada aplikasi GUI terdeteksi di sistem.":
+        "No GUI apps detected on this system.",
+    "Jalankan": "Run", "Pasang ke Sistem": "Install to System",
+    "Perbarui / Pasang Ulang": "Update / Reinstall",
+    "Copot dari Sistem": "Remove from System",
+    "Perbarui dari Berkas Baru…": "Update from New File…",
+    "Buka Folder Paket": "Open Package Folder",
+    "Hapus dari Perpustakaan": "Remove from Library",
+    "Buka Folder Hasil": "Open Output Folder", "Tutup": "Close",
+    "Batal": "Cancel", "Mengerti": "Got it", "Selesai": "Done",
+    "Ya, pasang": "Yes, install", "Ya, copot": "Yes, remove",
+    "Ya, hapus": "Yes, delete", "Ya, batalkan": "Yes, cancel",
+    "Jalankan ulang": "Restart now",
+    "Pasang aplikasi": "Install app", "Copot aplikasi": "Remove app",
+    "Hapus dari perpustakaan": "Remove from library",
+    "Aplikasi sistem — dicopot lewat package manager distro":
+        "System app — remove it via your distro package manager",
+    "Status: belum terpasang": "Status: not installed",
+    "Ukuran terpasang:": "Installed size:", "Sumber:": "Source:",
+    "Paket:": "Package:", "Versi": "Version",
+    "Pilih berkas .tar.gz, .AppImage, atau .flatpak":
+        "Pick a .tar.gz, .AppImage, or .flatpak file",
+    "Pilih berkas versi baru (.tar.gz / .AppImage / .flatpak)":
+        "Pick the new version file (.tar.gz / .AppImage / .flatpak)",
+    "Metadata terisi otomatis dari isi berkas — biasanya cukup pilih berkas lalu konversi.":
+        "Metadata is filled in from the file automatically — usually just pick the file and convert.",
+    "Berkas sumber": "Source file", "Pilih…": "Browse…",
+    "Nama paket": "Package name", "Nama tampil": "Display name",
+    "Deskripsi": "Description", "Format hasil:": "Output format:",
+    "Pasang ke sistem setelah konversi (meminta kata sandi admin)":
+        "Install to system after converting (asks for admin password)",
+    "Pratinjau hasil muncul setelah berkas dipilih.":
+        "A preview appears after you pick a file.",
+    "▸  Pengaturan lanjutan": "▸  Advanced settings",
+    "▾  Pengaturan lanjutan": "▾  Advanced settings",
+    "Arsitektur": "Architecture", "Lisensi": "License",
+    "Maintainer (boleh kosong)": "Maintainer (optional)",
+    "Dependensi .deb (cth: libc6, libstdc++6)":
+        ".deb dependencies (e.g. libc6, libstdc++6)",
+    "Dependensi .rpm (cth: glibc, libstdc++)":
+        ".rpm dependencies (e.g. glibc, libstdc++)",
+    "Dependensi Arch (cth: glibc, gcc-libs)":
+        "Arch dependencies (e.g. glibc, gcc-libs)",
+    "Folder hasil": "Output folder",
+    "Deteksi dependensi otomatis": "Detect dependencies automatically",
+    "Aplikasi terminal": "Terminal app",
+    "Tarball harus berisi binary jadi (bukan source code). Bundle .flatpak butuh ostree/flatpak dan runtime-nya tidak ikut terbundel.":
+        "Tarballs must contain a ready binary (not source code). .flatpak bundles need ostree/flatpak and their runtime is not bundled.",
+    "Konversi & Tambahkan": "Convert & Add",
+    "Konversi & Perbarui": "Convert & Update",
+    "Konversi, Tambahkan & Pasang": "Convert, Add & Install",
+    "Konversi, Perbarui & Pasang": "Convert, Update & Install",
+    "Batalkan?": "Cancel?",
+    "Isian dan hasil pemeriksaan berkas akan dibuang.":
+        "Your entries and the file inspection will be discarded.",
+    "Berkas belum dipilih": "No file picked",
+    "Pilih dulu berkas sumbernya.": "Pick the source file first.",
+    "Format belum dipilih": "No format selected",
+    "Pilih minimal satu format hasil.": "Pick at least one output format.",
+    "Memeriksa berkas…": "Inspecting file…", "Mengemas…": "Packing…",
+    "Konversi gagal": "Conversion failed", "Gagal": "Failed",
+    "Perangkat": "Device", "Sistem operasi": "Operating system",
+    "Keluarga distro": "Distro family", "Arsitektur paket": "Package arch",
+    "Alat pendukung": "Supporting tools",
+    "Pengaturan convert otomatis": "Automatic convert settings",
+    "Format hasil": "Output format", "Deteksi dependensi": "Dependency detection",
+    "Pasang setelah konversi": "Install after converting",
+    "Disetup dari": "Set up from", "ya": "yes", "tidak": "no",
+    "Pembaruan convert2native": "convert2native updates",
+    "Klik Cek Pembaruan; bila ada versi baru, tombol Pasang Pembaruan muncul dan memasangnya langsung dari sini (unduh + verifikasi SHA256 + pasang). Perintah di bawah hanya cadangan untuk terminal:":
+        "Click Check for Updates; when a new version exists, an Install Update button appears and installs it right from here (download + SHA256 verify + install). The command below is only a terminal fallback:",
+    "Copot:": "Remove:",
+    "Salin Perintah Install": "Copy Install Command",
+    "Setup Ulang Otomatis": "Re-run Auto Setup",
+    "Cek Pembaruan": "Check for Updates",
+    "Pasang Pembaruan": "Install Update",
+    "Pasang pembaruan?": "Install update?",
+    "Pembaruan terpasang": "Update installed",
+    "Pembaruan gagal": "Update failed",
+    "Memeriksa pembaruan di GitHub…": "Checking GitHub for updates…",
+    "Perintah install disalin ke clipboard.":
+        "Install command copied to clipboard.",
+    "Pengaturan convert disetup ulang dari perangkat ini.":
+        "Convert settings re-set-up from this device.",
+    "convert2native — pengelola aplikasi native":
+        "convert2native — native app manager",
+    "Paket aplikasi": "App packages", "Semua berkas": "All files",
+    "Pilih .tar.gz / .AppImage / .flatpak": "Pick .tar.gz / .AppImage / .flatpak",
+    "Folder tidak ditemukan": "Folder not found",
+    "Berkas paketnya tidak ditemukan lagi.": "The package file is gone.",
+    "Gagal menjalankan": "Failed to run",
+    "Tampilan & Bahasa": "Appearance & Language",
+    "Bahasa antarmuka dan tema warna. Perubahan berlaku setelah aplikasi dijalankan ulang.":
+        "Interface language and color theme. Changes apply after restarting the app.",
+    "Jalankan ulang?": "Restart now?",
+    "Pengaturan tersimpan. Jalankan ulang aplikasi sekarang untuk menerapkannya?":
+        "Settings saved. Restart the app now to apply them?",
+}
+
+_EN_PREFIX = [
+    ("Pembaruan tersedia:", "Update available:"),
+    ("— klik Pasang Pembaruan.", "— click Install Update."),
+    ("Gagal memeriksa pembaruan:", "Update check failed:"),
+    ("Pembaruan gagal:", "Update failed:"),
+    ("Mengunduh pembaruan", "Downloading update"),
+    ("Memasang", "Installing"), ("Mencopot", "Removing"),
+    ("Menjalankan", "Running"), ("Memeriksa", "Checking"),
+    ("Gagal:", "Failed:"), ("Gagal memeriksa:", "Inspection failed:"),
+    ("PERINGATAN:", "WARNING:"), ("Jenis:", "Kind:"),
+    ("berkas · ukuran terpasang", "files · installed size"),
+    ("Metadata terisi otomatis — periksa pratinjau lalu konversi.",
+     "Metadata filled in automatically — check the preview, then convert."),
+    ("Akan dibuat:", "Will create:"), ("Isi paket:", "Package contents:"),
+    ("berkas lain)", "more files)"),
+    ("· terpasang sebagai /usr/bin/", "· installed as /usr/bin/"),
+    ("(payload di /opt/", "(payload in /opt/"),
+    ("bila tarball longgar)", "for loose tarballs)"),
+    ("Masuk perpustakaan — pasang dari panel detail kapan pun.",
+     "Added to the library — install it from the detail panel any time."),
+    ("Sudah terpasang ke sistem.", "Installed to the system."),
+    ("Paket hasil:", "Output packages:"), ("Di folder", "In folder"),
+    ("berhasil dibuat", "created successfully"),
+    ("aplikasi di perpustakaan ·", "apps in library ·"),
+    ("terpasang", "installed"), ("aplikasi", "apps"),
+    ("aplikasi GUI terpasang di sistem", "GUI apps installed on system"),
+    ("Tidak ada hasil untuk '", "No results for '"),
+    ("hasil untuk '", "results for '"),
+    (".\nCoba kata kunci lain atau hapus pencarian (Esc).",
+     ".\nTry another keyword or clear the search (Esc)."),
+    ("Status: terpasang (", "Status: installed ("),
+    ("akan diperbarui ke", "will be updated to"),
+    (". Paket diunduh dari GitHub Release, checksum SHA256 diverifikasi, lalu dipasang lewat package manager distro (mungkin meminta kata sandi admin). Aplikasi perlu dijalankan ulang sesudahnya.",
+     ". The package is downloaded from GitHub Release, its SHA256 checksum verified, then installed via your distro package manager (may ask for admin password). The app needs a restart afterwards."),
+    ("sudah terpasang. Jalankan ulang aplikasi sekarang untuk memakai versi baru?",
+     "is installed. Restart the app now to use the new version?"),
+    ("— rilis terbaru", "— latest release"),
+    (", tidak ada pembaruan.", ", no update available."),
+    ("dari sistem?\nAplikasinya tetap ada di perpustakaan dan bisa dipasang lagi.",
+     "from the system?\nIt stays in the library and can be installed again."),
+    ("dari perpustakaan convert2native?\nIni tidak mencopotnya dari sistem dan tidak menghapus berkas paketnya.",
+     "from the convert2native library?\nThis does not uninstall it or delete its package file."),
+    ("ke sistem?\nKamu akan diminta kata sandi administrator.",
+     "to the system?\nYou will be asked for the administrator password."),
+]
+
+
+def set_language(language: str):
+    global _LANG
+    _LANG = "en" if language == "en" else "id"
+
+
+def tr(text):
+    """Terjemahkan teks antarmuka ke bahasa terpilih (default Indonesia)."""
+    if _LANG != "en" or not isinstance(text, str):
+        return text
+    if text in _EN:
+        return _EN[text]
+    result = text
+    for source, target in _EN_PREFIX:
+        if source in result:
+            result = result.replace(source, target)
+    return result
+
 # --------------------------------------------------------------------------- #
 # GUI pengelola aplikasi (Tkinter, tampilan modern membulat)
 # --------------------------------------------------------------------------- #
@@ -2530,18 +2730,34 @@ def run_gui() -> int:
     import tkinter as tk
     from tkinter import filedialog, font as tkfont, messagebox, ttk
 
-    # Palet navy seperti referensi desain
-    BG = "#0d1526"
-    SIDEBAR = "#101b31"
-    PANEL = "#14213c"
-    CARD = "#16233d"
-    CARD_HOVER = "#1b2a49"
-    BORDER = "#24365a"
-    TEXT = "#f2f6fc"
-    MUTED = "#9fb0c9"
-    FAINT = "#8aa0bd"
-    ACCENT = "#1c64d8"
-    ACCENT_HOVER = "#1857bd"
+    ui_settings = load_settings()
+    set_language(ui_settings.get("language", "id"))
+    if ui_settings.get("theme") == "darkgrey":
+        # Tema dark grey netral
+        BG = "#1c1c1e"
+        SIDEBAR = "#232325"
+        PANEL = "#2a2a2d"
+        CARD = "#2e2e31"
+        CARD_HOVER = "#38383c"
+        BORDER = "#45454a"
+        TEXT = "#f4f4f5"
+        MUTED = "#b8b8be"
+        FAINT = "#9c9ca4"
+        ACCENT = "#2f7df6"
+        ACCENT_HOVER = "#1c64d8"
+    else:
+        # Palet navy seperti referensi desain
+        BG = "#0d1526"
+        SIDEBAR = "#101b31"
+        PANEL = "#14213c"
+        CARD = "#16233d"
+        CARD_HOVER = "#1b2a49"
+        BORDER = "#24365a"
+        TEXT = "#f2f6fc"
+        MUTED = "#9fb0c9"
+        FAINT = "#8aa0bd"
+        ACCENT = "#1c64d8"
+        ACCENT_HOVER = "#1857bd"
     GREEN = "#3ecf8e"
     GREEN_BG = "#12352b"
     AMBER = "#f5b83d"
@@ -2556,7 +2772,7 @@ def run_gui() -> int:
     except Exception:
         root = tk.Tk()
         dnd_available = False
-    root.title("convert2native — pengelola aplikasi native")
+    root.title(tr("convert2native — pengelola aplikasi native"))
     root.geometry(os.environ.get("CONVERT2NATIVE_GEOMETRY", "1280x780"))
     root.minsize(940, 620)
     root.configure(bg=BG)
@@ -2589,7 +2805,7 @@ def run_gui() -> int:
              "busy": False, "images": [], "columns": 0, "compact": False,
              "card_canvases": [], "view": "grid", "sort": "name"}
     search_var = tk.StringVar()
-    status_var = tk.StringVar(value="0 aplikasi di perpustakaan")
+    status_var = tk.StringVar(value=tr("0 aplikasi di perpustakaan"))
 
     # ---------- helper gambar membulat ---------- #
     def rounded_rect(canvas, x1, y1, x2, y2, radius, **kwargs):
@@ -2763,6 +2979,7 @@ def run_gui() -> int:
     def make_button(parent, text, command, bg=PANEL, fg=TEXT, width=260,
                     height=42, font_size=11, bold=False, outline=BORDER,
                     icon=None):
+        text = tr(text)
         canvas = tk.Canvas(parent, width=width, height=height, bg=parent["bg"],
                            highlightthickness=0, cursor="hand2", takefocus=1)
         hover_bg = {ACCENT: ACCENT_HOVER, RED: RED_HOVER}.get(bg, CARD_HOVER)
@@ -2809,12 +3026,12 @@ def run_gui() -> int:
     logo.pack(side="left")
     rounded_rect(logo, 2, 2, 48, 48, 14, fill=ACCENT, outline="")
     rounded_rect(logo, 2, 25, 48, 48, 14, fill="#6a5cff", outline="")
-    logo.create_text(25, 24, text="↗", fill="white", font=("Sans", 24, "bold"))
+    logo.create_text(25, 24, text=tr("↗"), fill="white", font=("Sans", 24, "bold"))
     brand_text = tk.Frame(brand, bg=SIDEBAR)
     brand_text.pack(side="left", padx=(11, 0))
-    tk.Label(brand_text, text="convert2native", bg=SIDEBAR, fg=TEXT,
+    tk.Label(brand_text, text=tr("convert2native"), bg=SIDEBAR, fg=TEXT,
              font=("Sans", 14, "bold")).pack(anchor="w")
-    tk.Label(brand_text, text=".tar.gz · AppImage · Flatpak\n→ paket native terkelola",
+    tk.Label(brand_text, text=tr(".tar.gz · AppImage · Flatpak\n→ paket native terkelola"),
              bg=SIDEBAR, fg=MUTED, font=("Sans", 8), justify="left").pack(anchor="w")
 
     nav_items = [
@@ -2846,6 +3063,7 @@ def run_gui() -> int:
     def draw_nav(key):
         canvas = nav_canvases[key]
         _k, icon, label, icon_color = next(i for i in nav_items if i[0] == key)
+        label = tr(label)
         selected = state["filter"] == key
         focused = root.focus_get() is canvas
         width = int(canvas["width"])
@@ -2907,7 +3125,7 @@ def run_gui() -> int:
     deco.create_oval(-70, 60, 110, 240, fill="#1a2a52", outline="")
     deco.create_oval(30, 95, 230, 275, fill="#14224a", outline="")
     rounded_rect(deco, 16, 104, 238, 140, 10, fill=PANEL, outline=BORDER)
-    deco.create_text(34, 122, text="ⓘ", fill=MUTED, font=("Sans", 12))
+    deco.create_text(34, 122, text=tr("ⓘ"), fill=MUTED, font=("Sans", 12))
     deco.create_text(52, 122, text=f"Distro: {family_label}", anchor="w",
                      fill=MUTED, font=("Sans", 10))
     deco.configure(cursor="hand2")
@@ -2930,11 +3148,11 @@ def run_gui() -> int:
     for gx, gy in ((2, 2), (16, 2), (2, 16), (16, 16)):
         rounded_rect(grid_icon, gx, gy, gx + 12, gy + 12, 3,
                      fill="#7db4ff", outline="")
-    title_var = tk.StringVar(value="Semua Aplikasi")
+    title_var = tk.StringVar(value=tr("Semua Aplikasi"))
     tk.Label(title_row, textvariable=title_var, bg=BG, fg=TEXT,
              font=("Sans", 21, "bold")).pack(side="left", padx=(10, 0))
     subtitle_label = tk.Label(
-        title_box, text="Kelola aplikasi Anda dengan mudah dan cepat",
+        title_box, text=tr("Kelola aplikasi Anda dengan mudah dan cepat"),
         bg=BG, fg=MUTED, font=("Sans", 10))
     subtitle_label.pack(anchor="w", padx=(40, 0))
 
@@ -2955,7 +3173,7 @@ def run_gui() -> int:
                      else 1, tags="bg")
         draw_icon(search_box, "search", 24, 23, 17, MUTED)
         if search_var.get() and search_var.get() != PLACEHOLDER:
-            search_box.create_text(search_w - 18, 23, text="×", fill=MUTED,
+            search_box.create_text(search_w - 18, 23, text=tr("×"), fill=MUTED,
                                    font=("Sans", 16, "bold"), tags="bg")
 
     search_entry = tk.Entry(search_box, textvariable=search_var, width=24,
@@ -2974,7 +3192,7 @@ def run_gui() -> int:
         search_entry.configure(fg=FAINT)
         draw_search_box()
         render()
-    PLACEHOLDER = "Cari aplikasi..."
+    PLACEHOLDER = tr("Cari aplikasi...")
     search_var.set(PLACEHOLDER)
     search_entry.configure(fg=FAINT)
 
@@ -3001,8 +3219,8 @@ def run_gui() -> int:
 
     toolbar = tk.Frame(content, bg=BG)
     toolbar.pack(fill="x", pady=(0, 8))
-    view_var = tk.StringVar(value="Tampilan: Grid")
-    sort_var = tk.StringVar(value="Sortir: Nama A–Z")
+    view_var = tk.StringVar(value=tr("Tampilan: Grid"))
+    sort_var = tk.StringVar(value=tr("Sortir: Nama A–Z"))
 
     def toolbar_button(textvariable, command):
         btn = tk.Button(toolbar, textvariable=textvariable, command=command,
@@ -3015,8 +3233,8 @@ def run_gui() -> int:
 
     def toggle_view():
         state["view"] = "list" if state["view"] == "grid" else "grid"
-        view_var.set("Tampilan: Daftar" if state["view"] == "list"
-                     else "Tampilan: Grid")
+        view_var.set(tr("Tampilan: Daftar" if state["view"] == "list"
+                        else "Tampilan: Grid"))
         render()
 
     def cycle_sort():
@@ -3024,7 +3242,7 @@ def run_gui() -> int:
                  ("size", "Sortir: Ukuran")]
         index = [k for k, _ in order].index(state["sort"])
         state["sort"], label = order[(index + 1) % len(order)]
-        sort_var.set(label)
+        sort_var.set(tr(label))
         render()
 
     toolbar_button(view_var, toggle_view)
@@ -3093,11 +3311,11 @@ def run_gui() -> int:
     status_bar = tk.Frame(main, bg=SIDEBAR, height=38)
     status_bar.pack(fill="x", side="bottom")
     status_bar.pack_propagate(False)
-    tk.Label(status_bar, text="ⓘ", bg=SIDEBAR, fg=MUTED,
+    tk.Label(status_bar, text=tr("ⓘ"), bg=SIDEBAR, fg=MUTED,
              font=("Sans", 11)).pack(side="left", padx=(16, 6))
     tk.Label(status_bar, textvariable=status_var, bg=SIDEBAR, fg=MUTED,
              font=("Sans", 10)).pack(side="left")
-    tk.Label(status_bar, text="Siap digunakan", bg=SIDEBAR, fg=MUTED,
+    tk.Label(status_bar, text=tr("Siap digunakan"), bg=SIDEBAR, fg=MUTED,
              font=("Sans", 10)).pack(side="right", padx=(6, 18))
     ready_dot = tk.Canvas(status_bar, width=12, height=12, bg=SIDEBAR,
                           highlightthickness=0)
@@ -3105,6 +3323,7 @@ def run_gui() -> int:
     ready_dot.create_oval(2, 2, 10, 10, fill=GREEN, outline="")
 
     def set_status(message):
+        message = tr(message)
         root.after(0, lambda: status_var.set(message))
 
     # ---------- ikon & kartu ---------- #
@@ -3173,7 +3392,7 @@ def run_gui() -> int:
         return out
 
     def update_status_context(shown=None):
-        titles = {k: label for k, _i, label, _c in nav_items}
+        titles = {k: tr(label) for k, _i, label, _c in nav_items}
         query = search_var.get().strip()
         if query and query != PLACEHOLDER:
             set_status(f"{shown} hasil untuk '{query}' · "
@@ -3244,14 +3463,14 @@ def run_gui() -> int:
         install_card = tk.Frame(page, bg=CARD, highlightbackground=BORDER,
                                 highlightthickness=1)
         install_card.pack(fill="x", pady=(0, 14))
-        tk.Label(install_card, text="Pembaruan convert2native",
+        tk.Label(install_card, text=tr("Pembaruan convert2native"),
                  bg=CARD, fg=TEXT, font=("Sans", 14, "bold")).pack(
                      anchor="w", padx=18, pady=(14, 6))
         tk.Label(install_card,
-                 text="Klik Cek Pembaruan; bila ada versi baru, tombol "
-                      "Pasang Pembaruan muncul dan memasangnya langsung "
-                      "dari sini (unduh + verifikasi SHA256 + pasang). "
-                      "Perintah di bawah hanya cadangan untuk terminal:",
+                 text=tr("Klik Cek Pembaruan; bila ada versi baru, tombol "
+                         "Pasang Pembaruan muncul dan memasangnya langsung "
+                         "dari sini (unduh + verifikasi SHA256 + pasang). "
+                         "Perintah di bawah hanya cadangan untuk terminal:"),
                  bg=CARD, fg=MUTED, font=("Sans", 11), wraplength=640,
                  justify="left").pack(anchor="w", padx=18)
         command_box = tk.Label(install_card, text=self_install_command(),
@@ -3367,10 +3586,65 @@ def run_gui() -> int:
                     width=200, height=42, icon="refresh").pack(
                         side="left", padx=(10, 0))
 
+        appearance_card = tk.Frame(page, bg=CARD, highlightbackground=BORDER,
+                                   highlightthickness=1)
+        appearance_card.pack(fill="x", pady=(0, 14))
+        tk.Label(appearance_card, text=tr("Tampilan & Bahasa"),
+                 bg=CARD, fg=TEXT, font=("Sans", 14, "bold")).pack(
+                     anchor="w", padx=18, pady=(14, 6))
+        tk.Label(appearance_card,
+                 text=tr("Bahasa antarmuka dan tema warna. Perubahan "
+                         "berlaku setelah aplikasi dijalankan ulang."),
+                 bg=CARD, fg=MUTED, font=("Sans", 11), wraplength=640,
+                 justify="left").pack(anchor="w", padx=18)
+        appearance_buttons = tk.Frame(appearance_card, bg=CARD)
+        appearance_buttons.pack(anchor="w", padx=18, pady=(10, 16))
+
+        def apply_appearance(language=None, theme=None):
+            settings = load_settings()
+            if language:
+                settings["language"] = language
+            if theme:
+                settings["theme"] = theme
+            settings["onboarded"] = True
+            save_settings(settings)
+            if ask_confirm(
+                    "Jalankan ulang?",
+                    "Pengaturan tersimpan. Jalankan ulang aplikasi "
+                    "sekarang untuk menerapkannya?",
+                    "Jalankan ulang"):
+                exe = shutil.which("convert2native") or sys.argv[0]
+                try:
+                    os.execv(exe, [exe])
+                except OSError:
+                    os.execv(sys.executable,
+                             [sys.executable, os.path.abspath(sys.argv[0])])
+
+        current_lang = ui_settings.get("language", "id")
+        current_theme = ui_settings.get("theme", "navy")
+        for label, lang in (("Bahasa Indonesia", "id"), ("English", "en")):
+            make_button(appearance_buttons, label,
+                        lambda lang=lang: apply_appearance(language=lang),
+                        bg=ACCENT if current_lang == lang else PANEL,
+                        fg="white" if current_lang == lang else TEXT,
+                        outline=ACCENT if current_lang == lang else BORDER,
+                        width=190, height=42,
+                        bold=current_lang == lang).pack(
+                            side="left", padx=(0, 10))
+        for label, theme in (("Navy", "navy"), ("Dark Grey", "darkgrey")):
+            make_button(appearance_buttons, label,
+                        lambda theme=theme: apply_appearance(theme=theme),
+                        bg=ACCENT if current_theme == theme else PANEL,
+                        fg="white" if current_theme == theme else TEXT,
+                        outline=ACCENT if current_theme == theme else BORDER,
+                        width=150, height=42,
+                        bold=current_theme == theme).pack(
+                            side="left", padx=(0, 10))
+
     def render():
         canvas.yview_moveto(0)
-        titles = {k: label for k, _i, label, _c in nav_items}
-        title_var.set(titles.get(state["filter"], "Aplikasi"))
+        titles = {k: tr(label) for k, _i, label, _c in nav_items}
+        title_var.set(titles.get(state["filter"], tr("Aplikasi")))
         for child in grid_frame.winfo_children():
             child.destroy()
         state["images"] = []
@@ -3399,7 +3673,7 @@ def run_gui() -> int:
                         "1  Pilih berkas .tar.gz, .AppImage, atau .flatpak\n"
                         "2  convert2native mengemasnya jadi paket native\n"
                         "3  Pasang, jalankan, copot, dan perbarui dari sini")
-            tk.Label(empty, text=text, bg=BG, fg=MUTED, font=("Sans", 12),
+            tk.Label(empty, text=tr(text), bg=BG, fg=MUTED, font=("Sans", 12),
                      justify="center").pack()
             if not state["apps"]:
                 make_button(empty, "+  Tambah Aplikasi",
@@ -3483,10 +3757,10 @@ def run_gui() -> int:
             if selected:
                 card.create_oval(card_w - 38, 14, card_w - 14, 38,
                                  fill=ACCENT, outline="")
-                card.create_text(card_w - 26, 26, text="✓", fill="white",
+                card.create_text(card_w - 26, 26, text=tr("✓"), fill="white",
                                  font=("Sans", 13, "bold"))
             else:
-                card.create_text(card_w - 24, 26, text="⋮", fill=FAINT,
+                card.create_text(card_w - 24, 26, text=tr("⋮"), fill=FAINT,
                                  font=("Sans", 15, "bold"))
             image = load_icon_image(app, 82)
             if image is not None:
@@ -3646,7 +3920,7 @@ def run_gui() -> int:
                          justify="center")
         # tombol tutup panel
         hero.create_oval(250, 10, 276, 36, fill=PANEL, outline=BORDER)
-        hero.create_text(263, 23, text="×", fill=MUTED,
+        hero.create_text(263, 23, text=tr("×"), fill=MUTED,
                          font=("Sans", 15, "bold"))
         hero.bind("<Button-1>", lambda e: close_detail()
                   if e.x > 244 and e.y < 42 else None)
@@ -3783,6 +4057,7 @@ def run_gui() -> int:
     # ---------- dialog kustom berbahasa Indonesia ---------- #
     def ask_confirm(title, message, confirm_label, destructive=False):
         """Konfirmasi kustom; fokus default Batal untuk aksi berkonsekuensi."""
+        title, message = tr(title), tr(message)
         dialog = tk.Toplevel(root)
         dialog.title(title)
         dialog.configure(bg=BG)
@@ -3967,7 +4242,7 @@ def run_gui() -> int:
 
     def open_add_dialog(update_of=None, source_path=None):
         dialog = tk.Toplevel(root)
-        dialog.title("Perbarui aplikasi" if update_of else "Tambah aplikasi")
+        dialog.title(tr("Perbarui aplikasi" if update_of else "Tambah aplikasi"))
         height = min(740, root.winfo_screenheight() - 90)
         dialog.geometry(f"700x{height}")
         dialog.minsize(640, 560)
@@ -4019,8 +4294,8 @@ def run_gui() -> int:
                  bg=BG, fg=TEXT, font=("Sans", 13, "bold")).grid(
                      row=row, column=0, columnspan=4, sticky="w", pady=(0, 4))
         row += 1
-        tk.Label(body, text="Metadata terisi otomatis dari isi berkas — "
-                            "biasanya cukup pilih berkas lalu konversi.",
+        tk.Label(body, text=tr("Metadata terisi otomatis dari isi berkas — "
+                               "biasanya cukup pilih berkas lalu konversi."),
                  bg=BG, fg=MUTED, font=("Sans", 10)).grid(
                      row=row, column=0, columnspan=4, sticky="w", pady=(0, 10))
         row += 1
@@ -4102,7 +4377,7 @@ def run_gui() -> int:
                 vars_["source"].set(path)
                 inspect_async()
 
-        pick_btn = ttk.Button(body, text="Pilih…", command=pick_source)
+        pick_btn = ttk.Button(body, text=tr("Pilih…"), command=pick_source)
         pick_btn.grid(row=row, column=3, sticky="e", padx=(8, 0))
         row += 1
         label(body, "Nama paket", row); entry(body, "name", row)
@@ -4115,7 +4390,7 @@ def run_gui() -> int:
         row += 1
         options = tk.Frame(body, bg=BG)
         options.grid(row=row, column=0, columnspan=4, sticky="w", pady=(10, 2))
-        tk.Label(options, text="Format hasil:", bg=BG, fg=MUTED).pack(side="left")
+        tk.Label(options, text=tr("Format hasil:"), bg=BG, fg=MUTED).pack(side="left")
         for fmt, text in (("deb", ".deb"), ("rpm", ".rpm"),
                           ("pkg", ".pkg.tar.zst")):
             ttk.Checkbutton(options, text=text, variable=fmt_vars[fmt],
@@ -4124,7 +4399,7 @@ def run_gui() -> int:
         row += 1
         ttk.Checkbutton(
             body,
-            text="Pasang ke sistem setelah konversi (meminta kata sandi admin)",
+            text=tr("Pasang ke sistem setelah konversi (meminta kata sandi admin)"),
             variable=install_var,
             command=lambda: convert_btn.configure(text=convert_label())).grid(
                 row=row, column=0, columnspan=4, sticky="w", pady=4)
@@ -4151,7 +4426,7 @@ def run_gui() -> int:
             if advanced_open["on"]:
                 advanced.grid(row=advanced_row, column=0, columnspan=4,
                               sticky="ew")
-                advanced_btn.configure(text="▾  Pengaturan lanjutan")
+                advanced_btn.configure(text=tr("▾  Pengaturan lanjutan"))
                 # Beri ruang: kotak log menyusut, dialog memanjang sebisa
                 # layar supaya tombol Batal/Konversi tetap terlihat.
                 log_box.configure(height=2)
@@ -4159,11 +4434,11 @@ def run_gui() -> int:
                     f"700x{min(920, root.winfo_screenheight() - 40)}")
             else:
                 advanced.grid_remove()
-                advanced_btn.configure(text="▸  Pengaturan lanjutan")
+                advanced_btn.configure(text=tr("▸  Pengaturan lanjutan"))
                 log_box.configure(height=6)
                 dialog.geometry(f"700x{height}")
 
-        advanced_btn = ttk.Button(body, text="▸  Pengaturan lanjutan",
+        advanced_btn = ttk.Button(body, text=tr("▸  Pengaturan lanjutan"),
                                   command=toggle_advanced)
         advanced_btn.grid(row=row, column=0, columnspan=4, sticky="w",
                           pady=(8, 2))
@@ -4190,7 +4465,7 @@ def run_gui() -> int:
         entry(advanced, "depends_pkg", arow, span=3)
         arow += 1
         label(advanced, "Folder hasil", arow); entry(advanced, "out", arow, span=2)
-        ttk.Button(advanced, text="Pilih…",
+        ttk.Button(advanced, text=tr("Pilih…"),
                    command=lambda: vars_["out"].set(
                        filedialog.askdirectory(parent=dialog,
                                                title="Folder hasil")
@@ -4199,9 +4474,9 @@ def run_gui() -> int:
         arow += 1
         adv_options = tk.Frame(advanced, bg=BG)
         adv_options.grid(row=arow, column=0, columnspan=4, sticky="w", pady=4)
-        ttk.Checkbutton(adv_options, text="Deteksi dependensi otomatis",
+        ttk.Checkbutton(adv_options, text=tr("Deteksi dependensi otomatis"),
                         variable=auto_deps_var).pack(side="left", padx=(0, 12))
-        ttk.Checkbutton(adv_options, text="Aplikasi terminal",
+        ttk.Checkbutton(adv_options, text=tr("Aplikasi terminal"),
                         variable=terminal_var).pack(side="left")
 
         progress_row = row
@@ -4221,7 +4496,7 @@ def run_gui() -> int:
                 return
             dialog.destroy()
 
-        ttk.Button(buttons, text="Batal",
+        ttk.Button(buttons, text=tr("Batal"),
                    command=cancel_dialog).pack(side="left", padx=(0, 8))
 
         def convert_label():
@@ -4430,6 +4705,82 @@ def run_gui() -> int:
             pass
     if os.environ.get("CONVERT2NATIVE_OPEN_ADD"):
         root.after(600, open_add_dialog)
+    def first_run_wizard():
+        """Pilihan bahasa + tema saat pertama kali aplikasi dibuka."""
+        root.withdraw()
+        wizard = tk.Toplevel(root)
+        wizard.title("convert2native")
+        wizard.configure(bg=BG)
+        wizard.resizable(False, False)
+        lang_var = tk.StringVar(value="id")
+        theme_var = tk.StringVar(value="navy")
+        tk.Label(wizard, text="Selamat datang di convert2native",
+                 bg=BG, fg=TEXT, font=("Sans", 17, "bold")).pack(
+                     anchor="w", padx=24, pady=(22, 2))
+        tk.Label(wizard, text="Welcome to convert2native",
+                 bg=BG, fg=MUTED, font=("Sans", 12)).pack(
+                     anchor="w", padx=24, pady=(0, 14))
+        tk.Label(wizard, text="Bahasa / Language", bg=BG, fg=TEXT,
+                 font=("Sans", 12, "bold")).pack(anchor="w", padx=24)
+        for label, value in (("Bahasa Indonesia", "id"), ("English", "en")):
+            ttk.Radiobutton(wizard, text=label, value=value,
+                            variable=lang_var).pack(
+                                anchor="w", padx=36, pady=2)
+        tk.Label(wizard, text="Tema / Theme", bg=BG, fg=TEXT,
+                 font=("Sans", 12, "bold")).pack(
+                     anchor="w", padx=24, pady=(14, 0))
+        theme_row = tk.Frame(wizard, bg=BG)
+        theme_row.pack(anchor="w", padx=24, pady=4)
+        for label, value, swatch in (("Navy", "navy", "#14213c"),
+                                     ("Dark Grey", "darkgrey", "#2a2a2d")):
+            cell = tk.Frame(theme_row, bg=BG)
+            cell.pack(side="left", padx=(0, 18))
+            preview = tk.Canvas(cell, width=120, height=64, bg=swatch,
+                                highlightthickness=1,
+                                highlightbackground=BORDER)
+            preview.pack()
+            preview.create_rectangle(10, 10, 52, 54, fill="#1c64d8",
+                                     outline="")
+            preview.create_rectangle(62, 10, 110, 30, fill="#3ecf8e",
+                                     outline="")
+            preview.create_rectangle(62, 38, 110, 54, fill="#f5b83d",
+                                     outline="")
+            ttk.Radiobutton(cell, text=label, value=value,
+                            variable=theme_var).pack(pady=4)
+        tk.Label(wizard,
+                 text="Bisa diganti lagi di halaman Perangkat & OS.\n"
+                      "You can change this later on the Device & OS page.",
+                 bg=BG, fg=MUTED, font=("Sans", 10),
+                 justify="left").pack(anchor="w", padx=24, pady=(8, 0))
+
+        def start():
+            settings = load_settings()
+            settings["language"] = lang_var.get()
+            settings["theme"] = theme_var.get()
+            settings["onboarded"] = True
+            save_settings(settings)
+            exe = shutil.which("convert2native") or sys.argv[0]
+            try:
+                os.execv(exe, [exe])
+            except OSError:
+                os.execv(sys.executable,
+                         [sys.executable, os.path.abspath(sys.argv[0])])
+
+        make_button(wizard, "Mulai / Start", start, bg=ACCENT, fg="white",
+                    outline=ACCENT, width=220, height=46,
+                    bold=True).pack(padx=24, pady=20, anchor="e")
+        wizard.update_idletasks()
+        x = (root.winfo_screenwidth() - wizard.winfo_width()) // 2
+        y = (root.winfo_screenheight() - wizard.winfo_height()) // 2
+        wizard.geometry(f"+{max(0, x)}+{max(0, y)}")
+        wizard.protocol("WM_DELETE_WINDOW", start)
+        wizard.grab_set()
+        wizard.focus_force()
+        root.wait_window(wizard)
+
+    if not ui_settings.get("onboarded") and not os.environ.get(
+            "CONVERT2NATIVE_SKIP_WIZARD"):
+        root.after(100, first_run_wizard)
     root.mainloop()
     return 0
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.6.0 — 2026-12-31
+
+- **Wizard pertama kali dibuka** — pilih bahasa antarmuka
+  (**Bahasa Indonesia** / **English**) dan tema warna (**Navy** seperti
+  sebelumnya / **Dark Grey**) dengan pratinjau warna; pilihan tersimpan di
+  `settings.json` dan aplikasi langsung jalan dengan pilihan itu.
+- **Kartu Tampilan & Bahasa** di halaman Perangkat & OS untuk mengganti
+  bahasa/tema kapan pun (berlaku setelah jalankan ulang, ditawarkan
+  otomatis).
+- Antarmuka English mencakup navigasi, dialog Tambah, panel detail,
+  halaman Perangkat & OS, konfirmasi, dan status.
+
 ## 2.5.0 — 2026-12-31
 
 - **Pasang pembaruan langsung dari aplikasi** — tombol Cek Pembaruan di
