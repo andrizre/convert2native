@@ -73,6 +73,42 @@ Dependensi dideteksi dari pustaka ELF `NEEDED` binary yang tidak ikut
 terbundel, lalu dipetakan ke nama paket tiap distro — jadi paket native-nya
 mendeklarasikan kebutuhannya, bukan gagal saat dijalankan.
 
+### Kenapa tiga format native kalau sama-sama Linux?
+
+"Linux" itu hanya kernel-nya. Tempat kamu memasang aplikasi sebenarnya
+adalah **distro** — sistem operasi utuh yang dibangun di sekitar kernel
+itu, dengan package manager, repositori, dan konvensinya sendiri. Tiga
+keluarga besar distro tumbuh sendiri-sendiri sejak 1990-an dan tidak pernah
+menyatukan format paketnya:
+
+| Keluarga | Distro | Paket | Manager | Asal |
+|---|---|---|---|---|
+| Debian | Debian, Ubuntu, Mint, Pop!_OS | `.deb` | `apt` / `dpkg` | proyek Debian, 1993 |
+| Red Hat | Fedora, RHEL, Rocky, openSUSE* | `.rpm` | `dnf` / `rpm` | Red Hat, 1995 |
+| Arch | Arch, Manjaro, EndeavourOS | `.pkg.tar.zst` | `pacman` | Arch Linux, 2002 |
+
+\* openSUSE memakai berkas `.rpm` dengan manager-nya sendiri, `zypper`.
+
+Paket itu bukan cuma berkas aplikasinya: ada metadata (nama, versi,
+arsitektur), **daftar dependensi**, skrip pasang/copot, dan catatan
+kepemilikan berkas — dan tiap keluarga mendefinisikan semuanya secara
+berbeda:
+
+- **Format**: `.deb` adalah arsip `ar`, `.rpm` header biner khusus +
+  payload cpio, `.pkg.tar.zst` tar terkompresi zstd. `apt` secara harfiah
+  tidak bisa membaca `.rpm`.
+- **Nama dependensi**: pustaka yang sama bernama `libgtk-3-0` di Debian,
+  `gtk3` di Fedora, `gtk3` di Arch; Tkinter Python bernama `python3-tk`,
+  `python3-tkinter`, dan `tk`. Paket harus menyebut dependensi sesuai nama
+  di repositori distronya sendiri.
+- **Konvensi**: letak berkas, cara mendaftarkan service, dan cara upgrade
+  berbeda tiap keluarga.
+
+Binary aplikasinya sendiri bisa sama persis — Convert2Native mengemas
+payload yang sama dengan tiga cara, menerjemahkan metadata dan nama
+dependensinya untuk tiap keluarga, supaya package manager tiap distro bisa
+memasang, melacak, memperbarui, dan mencopotnya dengan bersih.
+
 ## Pasang Convert2Native
 
 Satu perintah (mendeteksi distro, mengunduh paket terbaru dari GitHub

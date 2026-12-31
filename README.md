@@ -71,6 +71,40 @@ Dependencies are detected from the binary's ELF `NEEDED` libraries that are
 not bundled, then mapped to each distro's package names — so the native
 package declares what it needs instead of failing at launch.
 
+### Why three native formats if it is all Linux?
+
+"Linux" is only the kernel. What you actually install software into is a
+**distro** — a full operating system built around that kernel, with its own
+package manager, repository, and conventions. The three big families grew
+up independently in the 1990s and never merged their packaging:
+
+| Family | Distros | Package | Manager | Origin |
+|---|---|---|---|---|
+| Debian | Debian, Ubuntu, Mint, Pop!_OS | `.deb` | `apt` / `dpkg` | Debian project, 1993 |
+| Red Hat | Fedora, RHEL, Rocky, openSUSE* | `.rpm` | `dnf` / `rpm` | Red Hat, 1995 |
+| Arch | Arch, Manjaro, EndeavourOS | `.pkg.tar.zst` | `pacman` | Arch Linux, 2002 |
+
+\* openSUSE uses `.rpm` files with its own `zypper` manager.
+
+A package is more than the app files: it carries metadata (name, version,
+architecture), a **dependency list**, install/remove scripts, and file
+ownership records — and each family defines all of that differently:
+
+- **Format**: `.deb` is an `ar` archive, `.rpm` is a custom binary header +
+  cpio payload, `.pkg.tar.zst` is a zstd-compressed tar. `apt` literally
+  cannot read an `.rpm`.
+- **Dependency names**: the same library is `libgtk-3-0` on Debian, `gtk3`
+  on Fedora, and `gtk3` on Arch; Python's Tkinter is `python3-tk`,
+  `python3-tkinter`, and `tk`. A package must name dependencies the way its
+  own distro's repository does.
+- **Conventions**: where files live, how services are registered, and how
+  upgrades are handled differ per family.
+
+The app binary inside can be identical — Convert2Native packs the same
+payload three ways, translating the metadata and dependency names for each
+family, so every distro's package manager can install, track, update, and
+cleanly remove it.
+
 ## Install Convert2Native
 
 One command (detects your distro, downloads the latest package from GitHub
