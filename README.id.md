@@ -27,16 +27,19 @@ punya Python 3.10+ — tidak perlu `dpkg-deb`, `rpmbuild`, atau `makepkg`.
 
 ## Daftar isi
 
-- [Kenapa Convert2Native dibuat?](#kenapa-convert2native-dibuat)
-- [Cara kerja](#cara-kerja)
-- **[Install](#install)** ⬅ mulai dari sini
-- [Perangkat & OS — setup otomatis](#perangkat--os--setup-otomatis)
-- [Cara pakai](#cara-pakai)
-- [Bagaimana tiap sumber dikemas](#bagaimana-tiap-sumber-dikemas)
-- [Batasan yang perlu diketahui](#batasan-yang-perlu-diketahui)
-- [Bangun dari source](#bangun-dari-source)
-- [Kontribusi & keamanan](#kontribusi--keamanan)
-- [Lisensi](#lisensi)
+| # | Bagian | Isinya |
+|:---:|---|---|
+| 1 | [Kenapa Convert2Native dibuat?](#kenapa-convert2native-dibuat) | Masalahnya, meme, native vs lainnya |
+| 2 | [Cara kerja](#cara-kerja) | Diagram: sumber → inspeksi → bangun → kelola |
+| 3 | **[Install](#install)** ⬅ | Satu perintah, atau unduh per distro |
+| 4 | [Perangkat & OS](#perangkat--os--setup-otomatis) | Setup otomatis dari mesinmu |
+| 5 | [Cara pakai](#cara-pakai) | GUI, kategori, CLI |
+| 6 | [Bagaimana tiap sumber dikemas](#bagaimana-tiap-sumber-dikemas) | tar / AppImage / Flatpak / native |
+| 7 | [Batasan yang perlu diketahui](#batasan-yang-perlu-diketahui) | Batasan jujur |
+| 8 | [Bangun dari source](#bangun-dari-source) | Paket dogfooding |
+| 9 | [Kontribusi & keamanan](#kontribusi--keamanan) | Cara membantu, lapor masalah |
+| 10 | [Lisensi](#lisensi) | MIT |
+
 
 ## Kenapa Convert2Native dibuat?
 

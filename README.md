@@ -27,16 +27,19 @@ distro with Python 3.10+ — no `dpkg-deb`, `rpmbuild`, or `makepkg` needed.
 
 ## Table of contents
 
-- [Why Convert2Native?](#why-convert2native)
-- [How it works](#how-it-works)
-- **[Install](#install)** ⬅ start here
-- [Device & OS — automatic setup](#device--os--automatic-setup)
-- [How to use](#how-to-use)
-- [How each source is packed](#how-each-source-is-packed)
-- [Limitations to know](#limitations-to-know)
-- [Build from source](#build-from-source)
-- [Contributing & security](#contributing--security)
-- [License](#license)
+| # | Section | What's inside |
+|:---:|---|---|
+| 1 | [Why Convert2Native?](#why-convert2native) | The problem, the meme, native vs the rest |
+| 2 | [How it works](#how-it-works) | Diagram: source → inspect → build → manage |
+| 3 | **[Install](#install)** ⬅ | One command, or download per distro |
+| 4 | [Device & OS](#device--os--automatic-setup) | Automatic setup from your machine |
+| 5 | [How to use](#how-to-use) | GUI, categories, CLI |
+| 6 | [How each source is packed](#how-each-source-is-packed) | tar / AppImage / Flatpak / native |
+| 7 | [Limitations to know](#limitations-to-know) | Honest limits |
+| 8 | [Build from source](#build-from-source) | Dogfooding packages |
+| 9 | [Contributing & security](#contributing--security) | How to help, report issues |
+| 10 | [License](#license) | MIT |
+
 
 ## Why Convert2Native?
 
