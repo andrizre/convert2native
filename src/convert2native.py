@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 APP_NAME = "Convert2Native"
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.4.1"
 BUILD_EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or int(time.time())
 
 
@@ -2954,8 +2954,19 @@ def run_gui() -> int:
     canvas.configure(yscrollcommand=scrollbar.set)
     canvas.pack(side="left", fill="both", expand=True)
     scrollbar.pack(side="right", fill="y")
-    grid_frame.bind("<Configure>",
-                    lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+    def update_scrollregion(_event=None):
+        bbox = canvas.bbox("all")
+        if bbox:
+            height = max(bbox[3], canvas.winfo_height())
+            canvas.configure(scrollregion=(0, 0, bbox[2], height))
+        if scrollable():
+            if not scrollbar.winfo_ismapped():
+                scrollbar.pack(side="right", fill="y")
+        else:
+            canvas.yview_moveto(0)
+            scrollbar.pack_forget()
+
+    grid_frame.bind("<Configure>", update_scrollregion)
 
     def on_canvas_configure(event):
         canvas.itemconfigure(grid_window, width=event.width)
@@ -2965,10 +2976,29 @@ def run_gui() -> int:
             root.after_idle(render)
 
     canvas.bind("<Configure>", on_canvas_configure)
-    canvas.bind_all("<Button-4>", lambda e: canvas.yview_scroll(-1, "units"))
-    canvas.bind_all("<Button-5>", lambda e: canvas.yview_scroll(1, "units"))
+
+    def scrollable():
+        region = canvas.cget("scrollregion")
+        if not region:
+            return False
+        try:
+            _x1, y1, _x2, y2 = (float(v) for v in str(region).split())
+        except ValueError:
+            return False
+        return (y2 - y1) > canvas.winfo_height() + 4
+
+    def on_wheel(delta):
+        # Isi kosong / muat di layar: jangan gulir (tidak ada yang digeser,
+        # posisi tetap terkunci di atas).
+        if scrollable():
+            canvas.yview_scroll(delta, "units")
+        else:
+            canvas.yview_moveto(0)
+
+    canvas.bind_all("<Button-4>", lambda e: on_wheel(-1))
+    canvas.bind_all("<Button-5>", lambda e: on_wheel(1))
     canvas.bind_all("<MouseWheel>",
-                    lambda e: canvas.yview_scroll(int(-e.delta / 120), "units"))
+                    lambda e: on_wheel(int(-e.delta / 120)))
 
     detail = tk.Frame(content, bg=PANEL, width=304,
                       highlightbackground=BORDER, highlightthickness=1)
@@ -3187,6 +3217,7 @@ def run_gui() -> int:
                         side="left", padx=(10, 0))
 
     def render():
+        canvas.yview_moveto(0)
         titles = {k: label for k, _i, label, _c in nav_items}
         title_var.set(titles.get(state["filter"], "Aplikasi"))
         for child in grid_frame.winfo_children():
@@ -3735,13 +3766,38 @@ def run_gui() -> int:
             start_dir = str(Path.home())
         zenity = shutil.which("zenity")
         if zenity:
-            proc = subprocess.run(
-                [zenity, "--file-selection", f"--title={title}",
-                 f"--filename={start_dir}/",
-                 "--file-filter=Paket aplikasi | *.tar.gz *.tgz *.tar.xz "
-                 "*.AppImage *.flatpak",
-                 "--file-filter=Semua berkas | *"],
-                capture_output=True, text=True)
+            # Dialog Tambah bersifat modal (grab_set) dan transient di atas
+            # jendela utama; tanpa melepas grab, jendela zenity (proses
+            # eksternal) muncul DI BELAKANG aplikasi dan tidak bisa diklik.
+            # Lepas grab + turunkan jendela kita, zenity --modal naik ke
+            # depan, lalu pulihkan dialog setelah selesai.
+            try:
+                parent.grab_release()
+            except Exception:
+                pass
+            try:
+                root.lower()
+                parent.lower()
+            except Exception:
+                pass
+            parent.update_idletasks()
+            try:
+                proc = subprocess.run(
+                    [zenity, "--file-selection", "--modal",
+                     f"--title={title}",
+                     f"--filename={start_dir}/",
+                     "--file-filter=Paket aplikasi | *.tar.gz *.tgz *.tar.xz "
+                     "*.AppImage *.flatpak",
+                     "--file-filter=Semua berkas | *"],
+                    capture_output=True, text=True)
+            finally:
+                try:
+                    parent.deiconify()
+                    parent.lift()
+                    parent.focus_force()
+                    parent.grab_set()
+                except Exception:
+                    pass
             path = proc.stdout.strip()
             if proc.returncode == 0 and path:
                 config["last_dir"] = str(Path(path).parent)
@@ -3934,7 +3990,9 @@ def run_gui() -> int:
         advanced = tk.Frame(body, bg=BG)
         advanced.columnconfigure(1, weight=1)
         advanced.columnconfigure(3, weight=1)
-        advanced_row = row
+        # Panel lanjutan menempati baris DI BAWAH tombolnya; baris-baris
+        # sesudahnya (progress/log/tombol) digeser lewat row di bawah.
+        advanced_row = row + 1
         advanced_open = {"on": False}
 
         def toggle_advanced():
@@ -3943,15 +4001,22 @@ def run_gui() -> int:
                 advanced.grid(row=advanced_row, column=0, columnspan=4,
                               sticky="ew")
                 advanced_btn.configure(text="▾  Pengaturan lanjutan")
+                # Beri ruang: kotak log menyusut, dialog memanjang sebisa
+                # layar supaya tombol Batal/Konversi tetap terlihat.
+                log_box.configure(height=2)
+                dialog.geometry(
+                    f"700x{min(920, root.winfo_screenheight() - 40)}")
             else:
                 advanced.grid_remove()
                 advanced_btn.configure(text="▸  Pengaturan lanjutan")
+                log_box.configure(height=6)
+                dialog.geometry(f"700x{height}")
 
         advanced_btn = ttk.Button(body, text="▸  Pengaturan lanjutan",
                                   command=toggle_advanced)
         advanced_btn.grid(row=row, column=0, columnspan=4, sticky="w",
                           pady=(8, 2))
-        row += 1
+        row += 2  # satu baris tombol + satu baris panel lanjutan
         arow = 0
         label(advanced, "Arsitektur", arow)
         ttk.Combobox(advanced, textvariable=vars_["arch"], state="readonly",
@@ -4127,6 +4192,8 @@ def run_gui() -> int:
         if source_path:
             vars_["source"].set(str(source_path))
             dialog.after(150, inspect_async)
+        if os.environ.get("CONVERT2NATIVE_OPEN_ADVANCED"):
+            dialog.after(200, toggle_advanced)
 
     def show_success(entry_app, packages, installed):
         dialog = tk.Toplevel(root)

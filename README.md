@@ -31,13 +31,13 @@ Atau unduh paketnya manual dari
 
 ```bash
 # Debian/Ubuntu
-sudo apt install ./convert2native_2.4.0-1_all.deb
+sudo apt install ./convert2native_2.4.1-1_all.deb
 
 # Fedora/RHEL
-sudo dnf install ./convert2native-2.4.0-1.noarch.rpm
+sudo dnf install ./convert2native-2.4.1-1.noarch.rpm
 
 # Arch
-sudo pacman -U convert2native-2.4.0-1-any.pkg.tar.zst
+sudo pacman -U convert2native-2.4.1-1-any.pkg.tar.zst
 ```
 
 Copot: `sudo apt remove convert2native` / `sudo dnf remove convert2native` /

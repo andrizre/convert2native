@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.4.1 — 2026-12-31
+
+Perbaikan bug tampilan yang dilaporkan pengguna:
+
+- **Popup file manager tidak tertimpa lagi** — dialog Tambah melepas grab
+  modal dan menurunkan jendela aplikasi sebelum membuka zenity
+  (`--modal`), lalu memulihkan dialog setelah berkas dipilih/dibatalkan.
+- **Pengaturan lanjutan tidak tumpang tindih** — panel lanjutan kini di
+  barisnya sendiri di bawah tombol; saat dibuka kotak log menyusut dan
+  dialog memanjang sebisa layar agar tombol Batal/Konversi tetap terlihat.
+- **Scroll terkunci saat isi kosong/muat** — roda mouse tidak menggulir
+  area kosong, posisi reset ke atas tiap render, dan scrollbar disembunyikan
+  bila seluruh isi muat di layar.
+
 ## 2.4.0 — 2026-12-31
 
 Perbaikan dari audit keamanan & fitur v2.3.0
