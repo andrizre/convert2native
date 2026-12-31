@@ -109,7 +109,11 @@ Convert2Native also converts **between native formats** — `.deb` ↔ `.rpm`
 ↔ `.pkg.tar.zst` in any direction. It unpacks the source package, carries
 over name/version/architecture/description, **translates dependency names**
 to each distro family (`python3-tk` → `python3-tkinter` → `tk`), re-detects
-library dependencies from the binaries, and repacks. Maintainer scripts
+library dependencies from the binaries, and repacks. If the package already matches your distro (e.g. `.pkg.tar.zst` on
+Arch), the dialog warns you and offers **⚡ Install Directly** — the
+original file is installed through your package manager and recorded in
+the library, no terminal needed (`convert2native install-file <file>`
+from the CLI). Maintainer scripts
 (`postinst`, RPM scriptlets, Arch `.INSTALL`) are not carried over and are
 reported as a warning; unknown dependency names pass through unchanged with
 a warning so you can fix them in the dialog.

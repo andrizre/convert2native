@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 APP_NAME = "Convert2Native"
-APP_VERSION = "2.8.1"
+APP_VERSION = "2.9.0"
 BUILD_EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or int(time.time())
 
 
@@ -1926,7 +1926,8 @@ def native_match_warning(kind: str) -> str | None:
                "rpm": "sudo dnf install ./<berkas>.rpm",
                "pkg": "sudo pacman -U <berkas>.pkg.tar.zst"}[kind]
     return (f"Paket ini sudah native {fmt} dan cocok dengan distro kamu — "
-            f"tidak perlu dikonversi, bisa langsung dipasang: {install}. "
+            "tidak perlu dikonversi. Klik Pasang Langsung untuk memasangnya "
+            f"dari aplikasi ini (atau manual: {install}). "
             "Konversi hanya perlu bila ingin format distro lain.")
 
 
@@ -2666,7 +2667,8 @@ def install_command(entry: dict, family: str | None = None) -> list:
     prefix = _privilege_prefix()
     if family == "deb":
         return prefix + ["env", "DEBIAN_FRONTEND=noninteractive",
-                         "apt-get", "install", "-y", "--allow-downgrades",
+                         "apt-get", "-o", "DPkg::Lock::Timeout=300", "install", "-y",
+                         "--allow-downgrades",
                          str(Path(package).resolve())]
     if family == "rpm":
         if shutil.which("dnf"):
@@ -2686,7 +2688,7 @@ def uninstall_command(entry: dict, family: str | None = None) -> list:
     name = entry["name"]
     if family == "deb":
         return prefix + ["env", "DEBIAN_FRONTEND=noninteractive",
-                         "apt-get", "remove", "-y", name]
+                         "apt-get", "-o", "DPkg::Lock::Timeout=300", "remove", "-y", name]
     if family == "rpm":
         if shutil.which("dnf"):
             return prefix + ["dnf", "remove", "-y", name]
@@ -2711,6 +2713,41 @@ def _run_privileged(cmd: list, label: str, log=lambda *_: None):
 def install_app(entry: dict, log=lambda *_: None):
     _run_privileged(install_command(entry), f"Memasang {entry['display_name']}", log)
     log(f"{entry['display_name']} terpasang.")
+
+
+def install_native_file(source: Path, log=lambda *_: None) -> dict:
+    """Pasang paket native yang sudah cocok distro, tanpa konversi.
+
+    Berkas aslinya dipasang lewat package manager (pkexec/sudo) dan
+    dicatat di perpustakaan supaya bisa dijalankan/dicopot dari aplikasi.
+    """
+    source = source.expanduser()
+    info = inspect_source(source, log=log)
+    kind = info["kind"]
+    if kind not in ("deb", "rpm", "pkg"):
+        raise ConvertError(
+            "Berkas ini bukan paket native (.deb/.rpm/.pkg.tar.zst); "
+            "konversi dulu dari dialog Tambah Aplikasi.")
+    if distro_family() != kind:
+        raise ConvertError(
+            f"Paket {kind} ini tidak cocok dengan distro kamu "
+            f"({distro_family() or 'tidak dikenali'}); konversi dulu ke "
+            "format distro kamu.")
+    meta = info["meta"]
+    command = ""
+    for sample in info.get("sample_files", []):
+        if sample == f"usr/bin/{meta['name']}":
+            command = f"/usr/bin/{meta['name']}"
+            break
+    entry = register_app({
+        "meta": meta, "kind": kind, "source": str(source),
+        "results": [{"format": kind, "path": str(source.resolve())}],
+        "command": command, "icon": "",
+        "installed_size": info.get("installed_size", 0),
+    })
+    log(f"Memasang {source.name} langsung tanpa konversi …")
+    install_app(entry, log=log)
+    return entry
 
 
 def uninstall_app(entry: dict, log=lambda *_: None):
@@ -2831,7 +2868,7 @@ def _split_deps(text: str) -> list:
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     commands = {"inspect", "convert", "list", "install", "uninstall",
-                "run", "remove", "info", "setup", "doctor", "update-check",
+                "run", "remove", "info", "setup", "doctor", "update-check", "install-file",
                 "update", "rollback", "install-command", "gui",
                 "-h", "--help", "--version"}
     if argv and argv[0] not in commands and Path(argv[0]).is_file():
@@ -2848,6 +2885,11 @@ def main(argv=None) -> int:
 
     p_inspect = sub.add_parser("inspect", help="Lihat isi & tebakan metadata tanpa mengemas")
     p_inspect.add_argument("source")
+
+    p_install_file = sub.add_parser(
+        "install-file",
+        help="Pasang paket native yang sudah cocok distro, tanpa konversi")
+    p_install_file.add_argument("source")
 
     p_conv = sub.add_parser("convert", help="Konversi ke paket native")
     p_conv.add_argument("source")
@@ -2999,6 +3041,12 @@ def main(argv=None) -> int:
                                   log=lambda m: print(m, file=sys.stderr))
             print(json.dumps(info, indent=2, ensure_ascii=False))
             return 0
+        if args.command == "install-file":
+            entry = install_native_file(
+                Path(args.source), log=lambda m: print(m, file=sys.stderr))
+            print(f"{entry['display_name']} {entry['version']} terpasang "
+                  "langsung tanpa konversi.")
+            return 0
         if args.command == "list":
             apps = refresh_installed(load_registry())
             if not apps:
@@ -3078,7 +3126,8 @@ _EN = {
     "Semua Aplikasi": "All Apps", "Terpasang": "Installed",
     "Belum Terpasang": "Not Installed", "Belum terpasang": "Not installed",
     "Aplikasi Sistem": "System Apps",
-    "Paket Native": "Native Packages", "Perangkat & OS": "Device & OS",
+    "Paket Native": "Native Packages",
+    "⚡ Pasang Langsung (tanpa konversi)": "⚡ Install Directly (no conversion)", "Perangkat & OS": "Device & OS",
     "Aplikasi": "Apps", "Sistem": "System",
     "+  Tambah Aplikasi": "+  Add App", "Tambah aplikasi": "Add app",
     "Perbarui aplikasi": "Update app",
@@ -5014,6 +5063,8 @@ def run_gui(open_file: str | None = None) -> int:
                  padx=12, pady=8).grid(row=row, column=0, columnspan=4,
                                         sticky="ew", pady=(6, 2))
         row += 1
+        native_row = row
+        row += 1
 
         # --- pengaturan lanjutan (terlipat) --- #
         advanced = tk.Frame(body, bg=BG)
@@ -5113,6 +5164,13 @@ def run_gui(open_file: str | None = None) -> int:
         convert_btn.pack(side="left")
 
         def update_preview(*_args):
+            try:
+                if inspect_state.get("native_match"):
+                    native_btn.grid()
+                else:
+                    native_btn.grid_remove()
+            except NameError:
+                pass
             name = slugify(vars_["name"].get()) or "aplikasi"
             version = vars_["version"].get().strip() or "1.0.0"
             release = vars_["release"].get().strip() or "1"
@@ -5216,6 +5274,45 @@ def run_gui(open_file: str | None = None) -> int:
             threading.Thread(target=work, daemon=True).start()
 
         convert_btn.configure(command=convert_async)
+
+        def install_direct_async():
+            source = vars_["source"].get().strip()
+            if not source:
+                return
+            if not ask_confirm(
+                    "Pasang langsung?",
+                    f"{Path(source).name} akan dipasang apa adanya lewat "
+                    "package manager distro (meminta kata sandi admin), "
+                    "tanpa konversi, dan dicatat di perpustakaan.",
+                    "Ya, pasang langsung"):
+                return
+            set_busy(True, "Memasang…")
+
+            def work():
+                try:
+                    entry_app = install_native_file(Path(source), log=log)
+
+                    def done():
+                        dialog.destroy()
+                        refresh(entry_app["name"])
+                        show_success(entry_app, Path(source).name, True)
+
+                    dialog.after(0, done)
+                except ConvertError as exc:
+                    message = str(exc)
+                    dialog.after(0, lambda: (
+                        set_busy(False),
+                        show_message("Pasang langsung gagal", message,
+                                     parent=dialog)))
+
+            threading.Thread(target=work, daemon=True).start()
+
+        native_btn = ttk.Button(
+            body, text=tr("⚡ Pasang Langsung (tanpa konversi)"),
+            style="Accent.TButton", command=install_direct_async)
+        native_btn.grid(row=native_row, column=0, columnspan=4,
+                        sticky="ew", pady=(4, 2))
+        native_btn.grid_remove()
         log("Tarball harus berisi binary jadi (bukan source code). "
             "Bundle .flatpak butuh ostree/flatpak dan runtime-nya tidak ikut terbundel.")
         update_preview()

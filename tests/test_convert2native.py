@@ -395,5 +395,27 @@ class TestNativeMatchWarning(unittest.TestCase):
             pn.distro_family = original
 
 
+class TestInstallNativeFile(unittest.TestCase):
+    def test_mismatched_distro_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = pn.PackageMeta(name="halo", version="1.0.0", arch="all")
+            staging = Path(tmp) / "staging"
+            (staging / "usr/bin").mkdir(parents=True)
+            (staging / "usr/bin/halo").write_text("#!/bin/sh\n")
+            entries = pn.collect_files(staging)
+            pkg = Path(tmp) / meta.filename_for("pkg")
+            try:
+                pn.build_pkg(meta, staging, entries, pkg)
+            except Exception:
+                self.skipTest("zstd tidak tersedia")
+            original = pn.distro_family
+            try:
+                pn.distro_family = lambda *a, **k: "deb"
+                with self.assertRaises(pn.ConvertError):
+                    pn.install_native_file(pkg)
+            finally:
+                pn.distro_family = original
+
+
 if __name__ == "__main__":
     unittest.main()

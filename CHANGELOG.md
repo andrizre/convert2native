@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.9.0 — 2026-12-31
+
+- **Pasang Langsung tanpa konversi** — bila paket native sudah cocok
+  dengan distro ini, dialog Tambah menampilkan tombol **⚡ Pasang Langsung
+  (tanpa konversi)**: berkas aslinya dipasang lewat package manager
+  (dialog kata sandi admin) dan dicatat di perpustakaan, tanpa copas
+  perintah terminal. CLI: `convert2native install-file <berkas>`.
+- Perintah apt menunggu kunci dpkg (`DPkg::Lock::Timeout=300`) alih-alih
+  langsung gagal.
+
 ## 2.8.1 — 2026-12-31
 
 - **Perbaikan dialog Tambah** — seluruh isi dialog kini bisa digulir

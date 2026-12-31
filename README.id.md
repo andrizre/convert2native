@@ -112,7 +112,11 @@ Convert2Native juga mengonversi **antar format native** — `.deb` ↔ `.rpm`
 ↔ `.pkg.tar.zst` ke segala arah. Paket sumber dibongkar, nama/versi/
 arsitektur/deskripsinya dibawa, **nama dependensinya diterjemahkan** ke tiap
 keluarga distro (`python3-tk` → `python3-tkinter` → `tk`), dependensi
-pustaka dideteksi ulang dari binary-nya, lalu dikemas ulang. Skrip
+pustaka dideteksi ulang dari binary-nya, lalu dikemas ulang. Bila paketnya sudah cocok dengan distromu (mis. `.pkg.tar.zst` di
+Arch), dialog memperingatkan dan menawarkan **⚡ Pasang Langsung** —
+berkas aslinya dipasang lewat package manager dan dicatat di
+perpustakaan, tanpa terminal (`convert2native install-file <berkas>`
+dari CLI). Skrip
 maintainer (`postinst`, scriptlet RPM, `.INSTALL` Arch) tidak ikut
 dikonversi dan dilaporkan sebagai peringatan; nama dependensi yang belum
 dikenal diteruskan apa adanya dengan peringatan supaya bisa kamu perbaiki
