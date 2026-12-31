@@ -37,7 +37,7 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 APP_NAME = "Convert2Native"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 BUILD_EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or int(time.time())
 
 
@@ -1729,6 +1729,7 @@ def scan_system_apps() -> list:
                 "description": data.get("Comment", ""),
                 "command": prog,
                 "icon_name": data.get("Icon", ""),
+                "categories": [c for c in data.get("Categories", "").split(";") if c],
                 "icon": _find_system_icon(data.get("Icon", "")),
                 "installed": True,
                 "installed_version": None,
@@ -1744,12 +1745,28 @@ def _find_system_icon(icon_name: str) -> str:
         return ""
     if icon_name.startswith("/") and Path(icon_name).is_file():
         return icon_name
-    for size in ("256x256", "192x192", "128x128", "96x96", "64x64", "48x48",
-                 "scalable"):
-        for ext in ("png", "svg"):
-            candidate = Path(f"/usr/share/icons/hicolor/{size}/apps/{icon_name}.{ext}")
-            if candidate.is_file():
-                return str(candidate)
+    roots = [Path.home() / ".icons",
+             Path.home() / ".local/share/icons",
+             Path("/usr/local/share/icons"),
+             Path("/usr/share/icons")]
+    # Ukuran terbesar dulu, semua tema (bukan hanya hicolor)
+    for size in ("512x512", "256x256", "192x192", "128x128", "96x96", "72x72",
+                 "64x64", "48x48", "scalable"):
+        for root in roots:
+            if not root.is_dir():
+                continue
+            for ext in ("png", "svg"):
+                for candidate in sorted(
+                        root.glob(f"*/{size}/apps/{icon_name}.{ext}")):
+                    if candidate.is_file():
+                        return str(candidate)
+    # Tema dengan struktur datar (tema/apps/nama.png) dan pixmaps
+    for root in roots:
+        if root.is_dir():
+            for ext in ("png", "svg"):
+                for candidate in sorted(root.glob(f"*/apps/{icon_name}.{ext}")):
+                    if candidate.is_file():
+                        return str(candidate)
     for ext in ("png", "svg", "xpm"):
         candidate = Path(f"/usr/share/pixmaps/{icon_name}.{ext}")
         if candidate.is_file():
@@ -1920,7 +1937,7 @@ KIND_LABEL = {"appimage": "AppImage", "flatpak": "Flatpak", "tar": "Tarball",
 def run_gui() -> int:
     import threading
     import tkinter as tk
-    from tkinter import filedialog, messagebox, ttk
+    from tkinter import filedialog, font as tkfont, messagebox, ttk
 
     # Palet navy seperti referensi desain
     BG = "#0d1526"
@@ -1931,19 +1948,19 @@ def run_gui() -> int:
     BORDER = "#24365a"
     TEXT = "#f2f6fc"
     MUTED = "#9fb0c9"
-    FAINT = "#7186a5"
-    ACCENT = "#2f7df6"
-    ACCENT_HOVER = "#4a90ff"
+    FAINT = "#8aa0bd"
+    ACCENT = "#1c64d8"
+    ACCENT_HOVER = "#1857bd"
     GREEN = "#3ecf8e"
     GREEN_BG = "#12352b"
     AMBER = "#f5b83d"
     AMBER_BG = "#3a2c12"
     RED = "#c93a4b"
-    RED_HOVER = "#dd4a5c"
+    RED_HOVER = "#b03040"
 
     root = tk.Tk()
     root.title("convert2native — pengelola aplikasi native")
-    root.geometry("1280x780")
+    root.geometry(os.environ.get("CONVERT2NATIVE_GEOMETRY", "1280x780"))
     root.minsize(940, 620)
     root.configure(bg=BG)
 
@@ -1971,7 +1988,8 @@ def run_gui() -> int:
     family_label = {"deb": "Debian/Ubuntu (.deb)", "rpm": "Fedora/RHEL (.rpm)",
                     "pkg": "Arch (.pkg.tar.zst)"}.get(family, "distro tidak dikenal")
     state = {"filter": "all", "apps": [], "system_apps": [], "selected": None,
-             "busy": False, "images": [], "columns": 0}
+             "busy": False, "images": [], "columns": 0, "compact": False,
+             "card_canvases": []}
     search_var = tk.StringVar()
     status_var = tk.StringVar(value="0 aplikasi di perpustakaan")
 
@@ -1984,32 +2002,183 @@ def run_gui() -> int:
         ]
         return canvas.create_polygon(points, smooth=True, **kwargs)
 
-    def pill(canvas, cx, cy, text, fg, bg):
-        width = max(96, len(text) * 7 + 34)
-        rounded_rect(canvas, cx - width / 2, cy - 13, cx + width / 2, cy + 13,
-                     13, fill=bg, outline="")
+    _font_cache = {}
+
+    def fit_text(text, font_spec, max_width, middle=False):
+        """Potong teks dengan elipsis berdasarkan lebar terukur font."""
+        font = _font_cache.get(font_spec)
+        if font is None:
+            font = tkfont.Font(root=root, family=font_spec[0],
+                               size=font_spec[1],
+                               weight=font_spec[2] if len(font_spec) > 2 else "normal")
+            _font_cache[font_spec] = font
+        if font.measure(text) <= max_width:
+            return text
+        if middle:
+            keep = text
+            while keep and font.measure(keep[:len(keep) // 2] + "…" +
+                                        keep[len(keep) // 2:]) > max_width:
+                keep = keep[:len(keep) // 2 - 1] + keep[len(keep) // 2 + 1:] \
+                    if len(keep) > 4 else keep[:-1]
+                if len(keep) <= 4:
+                    break
+            half = len(keep) // 2
+            return keep[:half] + "…" + keep[half:]
+        trimmed = text
+        while trimmed and font.measure(trimmed + "…") > max_width:
+            trimmed = trimmed[:-1]
+        return trimmed.rstrip() + "…"
+
+    def draw_icon(canvas, kind, cx, cy, size, color):
+        """Ikon gambar sederhana (bukan glyph font) agar konsisten."""
+        s = size / 2
+        if kind == "grid":
+            for dx, dy in ((-s, -s), (1, -s), (-s, 1), (1, 1)):
+                rounded_rect(canvas, cx + dx, cy + dy, cx + dx + s - 1,
+                             cy + dy + s - 1, 2, fill=color, outline="")
+        elif kind == "check":
+            canvas.create_oval(cx - s, cy - s, cx + s, cy + s,
+                               outline=color, width=2)
+            canvas.create_line(cx - s * 0.5, cy, cx - s * 0.1, cy + s * 0.45,
+                               cx + s * 0.55, cy - s * 0.45,
+                               fill=color, width=2, capstyle="round",
+                               joinstyle="round")
+        elif kind == "clock":
+            canvas.create_oval(cx - s, cy - s, cx + s, cy + s,
+                               outline=color, width=2)
+            canvas.create_line(cx, cy, cx, cy - s * 0.6, fill=color, width=2,
+                               capstyle="round")
+            canvas.create_line(cx, cy, cx + s * 0.45, cy + s * 0.2,
+                               fill=color, width=2, capstyle="round")
+        elif kind == "cube":
+            pts = [cx, cy - s, cx + s, cy - s * 0.5, cx + s, cy + s * 0.5,
+                   cx, cy + s, cx - s, cy + s * 0.5, cx - s, cy - s * 0.5]
+            canvas.create_polygon(pts, outline=color, fill="", width=2,
+                                  joinstyle="round")
+            canvas.create_line(cx - s, cy - s * 0.5, cx, cy, cx + s,
+                               cy - s * 0.5, fill=color, width=2)
+            canvas.create_line(cx, cy, cx, cy + s, fill=color, width=2)
+        elif kind == "leaf":
+            canvas.create_polygon(
+                [cx - s, cy + s, cx - s, cy - s * 0.2, cx - s * 0.2, cy - s,
+                 cx + s, cy - s, cx + s, cy + s * 0.2, cx + s * 0.2, cy + s],
+                fill=color, outline="", smooth=True)
+            canvas.create_line(cx - s * 0.7, cy + s * 0.7, cx + s * 0.6,
+                               cy - s * 0.6, fill=BG, width=2)
+        elif kind == "doc":
+            rounded_rect(canvas, cx - s * 0.75, cy - s, cx + s * 0.75, cy + s,
+                         3, outline=color, fill="", width=2)
+            for i, dy in enumerate((-0.35, 0.05, 0.45)):
+                canvas.create_line(cx - s * 0.4, cy + s * dy,
+                                   cx + s * (0.4 if i < 2 else 0.1),
+                                   cy + s * dy, fill=color, width=2)
+        elif kind == "gear":
+            import math
+            for i in range(8):
+                ang = i * math.pi / 4
+                canvas.create_line(cx + math.cos(ang) * s * 0.55,
+                                   cy + math.sin(ang) * s * 0.55,
+                                   cx + math.cos(ang) * s,
+                                   cy + math.sin(ang) * s,
+                                   fill=color, width=3, capstyle="round")
+            canvas.create_oval(cx - s * 0.62, cy - s * 0.62, cx + s * 0.62,
+                               cy + s * 0.62, outline=color, width=2)
+            canvas.create_oval(cx - s * 0.22, cy - s * 0.22, cx + s * 0.22,
+                               cy + s * 0.22, fill=color, outline="")
+        elif kind == "search":
+            canvas.create_oval(cx - s, cy - s, cx + s * 0.55, cy + s * 0.55,
+                               outline=color, width=2)
+            canvas.create_line(cx + s * 0.4, cy + s * 0.4, cx + s, cy + s,
+                               fill=color, width=2, capstyle="round")
+        elif kind == "play":
+            canvas.create_polygon([cx - s * 0.6, cy - s, cx - s * 0.6, cy + s,
+                                   cx + s, cy], fill=color, outline="")
+        elif kind == "download":
+            canvas.create_line(cx, cy - s, cx, cy + s * 0.45, fill=color,
+                               width=3, capstyle="round")
+            canvas.create_line(cx - s * 0.55, cy, cx, cy + s * 0.6,
+                               cx + s * 0.55, cy, fill=color, width=3,
+                               capstyle="round", joinstyle="round")
+            canvas.create_line(cx - s, cy + s, cx + s, cy + s, fill=color,
+                               width=3, capstyle="round")
+        elif kind == "refresh":
+            canvas.create_arc(cx - s, cy - s, cx + s, cy + s, start=40,
+                              extent=290, style="arc", outline=color, width=2)
+            canvas.create_polygon([cx + s * 0.55, cy - s * 1.05,
+                                   cx + s * 1.1, cy - s * 0.35,
+                                   cx + s * 0.25, cy - s * 0.3],
+                                  fill=color, outline="")
+        elif kind == "trash":
+            rounded_rect(canvas, cx - s * 0.7, cy - s * 0.55, cx + s * 0.7,
+                         cy + s, 2, outline=color, fill="", width=2)
+            canvas.create_line(cx - s, cy - s * 0.55, cx + s, cy - s * 0.55,
+                               fill=color, width=2, capstyle="round")
+            canvas.create_line(cx - s * 0.35, cy - s, cx + s * 0.35, cy - s,
+                               fill=color, width=2, capstyle="round")
+            for dx in (-0.3, 0.3):
+                canvas.create_line(cx + s * dx, cy - s * 0.2, cx + s * dx,
+                                   cy + s * 0.65, fill=color, width=2)
+        elif kind == "archive":
+            rounded_rect(canvas, cx - s, cy - s * 0.85, cx + s, cy - s * 0.25,
+                         2, outline=color, fill="", width=2)
+            rounded_rect(canvas, cx - s * 0.85, cy - s * 0.25, cx + s * 0.85,
+                         cy + s, 2, outline=color, fill="", width=2)
+            canvas.create_line(cx - s * 0.3, cy + s * 0.35, cx + s * 0.3,
+                               cy + s * 0.35, fill=color, width=2,
+                               capstyle="round")
+        elif kind == "folder":
+            canvas.create_polygon(
+                [cx - s, cy + s * 0.8, cx - s, cy - s * 0.55,
+                 cx - s * 0.25, cy - s * 0.55, cx + s * 0.05, cy - s * 0.2,
+                 cx + s, cy - s * 0.2, cx + s, cy + s * 0.8],
+                outline=color, fill="", width=2, joinstyle="round")
+
+    def pill(canvas, cx, cy, text, fg, bg, max_width=168):
+        text = fit_text(text, ("Sans", 10, "bold"), max_width - 36)
+        font = _font_cache[("Sans", 10, "bold")]
+        width = min(max_width, max(100, font.measure(text) + 38))
+        rounded_rect(canvas, cx - width / 2, cy - 14, cx + width / 2, cy + 14,
+                     14, fill=bg, outline="")
         canvas.create_oval(cx - width / 2 + 12, cy - 4, cx - width / 2 + 20,
                            cy + 4, fill=fg, outline="")
-        canvas.create_text(cx + 7, cy, text=text, fill=fg,
-                           font=("Sans", 9, "bold"))
+        canvas.create_text(cx + 8, cy, text=text, fill=fg,
+                           font=("Sans", 10, "bold"))
 
     def make_button(parent, text, command, bg=PANEL, fg=TEXT, width=260,
-                    height=42, font_size=11, bold=False, outline=BORDER):
+                    height=42, font_size=11, bold=False, outline=BORDER,
+                    icon=None):
         canvas = tk.Canvas(parent, width=width, height=height, bg=parent["bg"],
-                           highlightthickness=0, cursor="hand2")
-        hover_bg = {"#2f7df6": ACCENT_HOVER, "#c93a4b": RED_HOVER}.get(bg, CARD_HOVER)
+                           highlightthickness=0, cursor="hand2", takefocus=1)
+        hover_bg = {ACCENT: ACCENT_HOVER, RED: RED_HOVER}.get(bg, CARD_HOVER)
+        focused = {"on": False}
 
         def draw(fill):
             canvas.delete("all")
-            rounded_rect(canvas, 1, 1, width - 1, height - 1, 11,
-                         fill=fill, outline=outline, width=1)
-            canvas.create_text(width / 2, height / 2, text=text, fill=fg,
-                               font=("Sans", font_size, "bold" if bold else "normal"))
+            rounded_rect(canvas, 2, 2, width - 2, height - 2, 11,
+                         fill=fill,
+                         outline="#9cc4ff" if focused["on"] else outline,
+                         width=2 if focused["on"] else 1)
+            font_spec = ("Sans", font_size, "bold" if bold else "normal")
+            label = fit_text(text, font_spec, width - (52 if icon else 24))
+            if icon:
+                font = _font_cache[font_spec]
+                text_w = font.measure(label)
+                start_x = width / 2 - (text_w + 26) / 2
+                draw_icon(canvas, icon, start_x + 8, height / 2, 16, fg)
+                canvas.create_text(start_x + 26, height / 2, text=label,
+                                   anchor="w", fill=fg, font=font_spec)
+            else:
+                canvas.create_text(width / 2, height / 2, text=label, fill=fg,
+                                   font=font_spec)
 
         draw(bg)
         canvas.bind("<Enter>", lambda e: draw(hover_bg))
         canvas.bind("<Leave>", lambda e: draw(bg))
-        canvas.bind("<Button-1>", lambda e: command())
+        canvas.bind("<Button-1>", lambda e: (canvas.focus_set(), command()))
+        canvas.bind("<FocusIn>", lambda e: (focused.update(on=True), draw(bg)))
+        canvas.bind("<FocusOut>", lambda e: (focused.update(on=False), draw(bg)))
+        canvas.bind("<Return>", lambda e: command())
+        canvas.bind("<space>", lambda e: command())
         return canvas
 
     # ---------- sidebar ---------- #
@@ -2030,32 +2199,61 @@ def run_gui() -> int:
     tk.Label(brand_text, text="convert2native", bg=SIDEBAR, fg=TEXT,
              font=("Sans", 14, "bold")).pack(anchor="w")
     tk.Label(brand_text, text=".tar.gz · AppImage · Flatpak\n→ paket native terkelola",
-             bg=SIDEBAR, fg=MUTED, font=("Sans", 7), justify="left").pack(anchor="w")
+             bg=SIDEBAR, fg=MUTED, font=("Sans", 8), justify="left").pack(anchor="w")
 
     nav_items = [
-        ("all", "▦", "Semua Aplikasi", ACCENT),
-        ("installed", "✓", "Terpasang", GREEN),
-        ("not_installed", "◷", "Belum Terpasang", AMBER),
-        ("appimage", "⬡", "AppImage", "#b8c7de"),
-        ("flatpak", "♣", "Flatpak", GREEN),
-        ("tar", "▤", "Tarball", "#b8c7de"),
-        ("system", "⚙", "Terpasang di Sistem", "#b8c7de"),
+        ("all", "grid", "Semua Aplikasi", "#7db4ff"),
+        ("installed", "check", "Terpasang", GREEN),
+        ("not_installed", "clock", "Belum Terpasang", AMBER),
+        ("appimage", "cube", "AppImage", "#b8c7de"),
+        ("flatpak", "leaf", "Flatpak", GREEN),
+        ("tar", "doc", "Tarball", "#b8c7de"),
+        ("system", "gear", "Terpasang di Sistem", "#b8c7de"),
     ]
+
+    def nav_count(key):
+        apps = state["apps"]
+        if key == "all":
+            return len(apps)
+        if key == "installed":
+            return sum(1 for a in apps if a.get("installed"))
+        if key == "not_installed":
+            return sum(1 for a in apps if not a.get("installed"))
+        if key == "system":
+            return len(state["system_apps"])
+        return sum(1 for a in apps if a.get("kind") == key)
     nav_canvases = {}
 
     def draw_nav(key):
         canvas = nav_canvases[key]
         _k, icon, label, icon_color = next(i for i in nav_items if i[0] == key)
         selected = state["filter"] == key
+        focused = root.focus_get() is canvas
+        width = int(canvas["width"])
         canvas.delete("all")
-        if selected:
-            rounded_rect(canvas, 2, 2, 214, 44, 11, fill=ACCENT, outline="")
-        canvas.create_text(24, 23, text=icon, anchor="center",
-                           fill="white" if selected else icon_color,
-                           font=("Sans", 15, "bold"))
-        canvas.create_text(48, 23, text=label, anchor="w",
-                           fill="white" if selected else TEXT,
-                           font=("Sans", 11, "bold" if selected else "normal"))
+        if selected or focused:
+            rounded_rect(canvas, 2, 2, width - 2, 44, 11,
+                         fill=ACCENT if selected else CARD,
+                         outline="#9cc4ff" if focused else "", width=2)
+        if state["compact"]:
+            draw_icon(canvas, icon, width / 2, 23, 20,
+                      "white" if selected else icon_color)
+            return
+        draw_icon(canvas, icon, 24, 23, 19,
+                  "white" if selected else icon_color)
+        count = nav_count(key)
+        label_font = ("Sans", 10, "bold" if selected else "normal")
+        canvas.create_text(48, 23,
+                           text=fit_text(label, label_font, width - 90),
+                           anchor="w", fill="white" if selected else TEXT,
+                           font=label_font)
+        badge = str(count)
+        badge_w = max(26, len(badge) * 8 + 14)
+        rounded_rect(canvas, width - badge_w - 10, 13, width - 10, 33, 10,
+                     fill="#3d7fe0" if selected else PANEL, outline="")
+        canvas.create_text(width - badge_w / 2 - 10, 23, text=badge,
+                           fill="white" if selected else MUTED,
+                           font=("Sans", 10, "bold"))
 
     def set_filter(key):
         state["filter"] = key
@@ -2064,15 +2262,22 @@ def run_gui() -> int:
             draw_nav(k)
         render()
 
+    nav_separators = []
     for key, _icon, _label, _color in nav_items:
-        canvas = tk.Canvas(sidebar, width=216, height=46, bg=SIDEBAR,
-                           highlightthickness=0, cursor="hand2")
+        canvas = tk.Canvas(sidebar, width=224, height=46, bg=SIDEBAR,
+                           highlightthickness=0, cursor="hand2", takefocus=1)
         canvas.pack(padx=14, pady=2, anchor="w")
-        canvas.bind("<Button-1>", lambda e, k=key: set_filter(k))
+        canvas.bind("<Button-1>",
+                    lambda e, k=key, c=canvas: (c.focus_set(), set_filter(k)))
+        canvas.bind("<Return>", lambda e, k=key: set_filter(k))
+        canvas.bind("<space>", lambda e, k=key: set_filter(k))
+        canvas.bind("<FocusIn>", lambda e, k=key: draw_nav(k))
+        canvas.bind("<FocusOut>", lambda e, k=key: draw_nav(k))
         nav_canvases[key] = canvas
         if key in ("not_installed", "tar"):
-            tk.Frame(sidebar, bg=BORDER, height=1).pack(
-                fill="x", padx=22, pady=10)
+            separator = tk.Frame(sidebar, bg=BORDER, height=1)
+            separator.pack(fill="x", padx=22, pady=10)
+            nav_separators.append(separator)
 
     # dekorasi lingkaran + pill distro di bawah sidebar
     deco = tk.Canvas(sidebar, width=254, height=150, bg=SIDEBAR,
@@ -2104,8 +2309,10 @@ def run_gui() -> int:
     title_var = tk.StringVar(value="Semua Aplikasi")
     tk.Label(title_row, textvariable=title_var, bg=BG, fg=TEXT,
              font=("Sans", 21, "bold")).pack(side="left", padx=(10, 0))
-    tk.Label(title_box, text="Kelola aplikasi Anda dengan mudah dan cepat",
-             bg=BG, fg=MUTED, font=("Sans", 10)).pack(anchor="w", padx=(40, 0))
+    subtitle_label = tk.Label(
+        title_box, text="Kelola aplikasi Anda dengan mudah dan cepat",
+        bg=BG, fg=MUTED, font=("Sans", 10))
+    subtitle_label.pack(anchor="w", padx=(40, 0))
 
     add_btn = make_button(header, "+  Tambah Aplikasi",
                           lambda: open_add_dialog(), bg=ACCENT, fg="white",
@@ -2115,13 +2322,34 @@ def run_gui() -> int:
     search_box = tk.Canvas(header, width=302, height=46, bg=BG,
                            highlightthickness=0)
     search_box.pack(side="right", padx=(0, 14), pady=(6, 0))
-    rounded_rect(search_box, 1, 1, 301, 45, 12, fill=PANEL, outline=BORDER)
-    search_box.create_text(24, 23, text="⌕", fill=MUTED, font=("Sans", 15))
-    search_entry = tk.Entry(search_box, textvariable=search_var, width=25,
+    def draw_search_box():
+        search_w = state.get("search_w", 302)
+        search_box.delete("bg")
+        rounded_rect(search_box, 1, 1, search_w - 1, 45, 12, fill=PANEL,
+                     outline="#9cc4ff" if root.focus_get() is search_entry
+                     else BORDER, width=2 if root.focus_get() is search_entry
+                     else 1, tags="bg")
+        draw_icon(search_box, "search", 24, 23, 17, MUTED)
+        if search_var.get() and search_var.get() != PLACEHOLDER:
+            search_box.create_text(search_w - 18, 23, text="×", fill=MUTED,
+                                   font=("Sans", 16, "bold"), tags="bg")
+
+    search_entry = tk.Entry(search_box, textvariable=search_var, width=24,
                             bg=PANEL, fg=TEXT, insertbackground=TEXT,
                             relief="flat", font=("Sans", 11),
                             highlightthickness=0, bd=0)
-    search_box.create_window(44, 23, window=search_entry, anchor="w")
+    search_entry_window = search_box.create_window(
+        44, 23, window=search_entry, anchor="w", width=228, height=34)
+    search_box.bind("<Button-1>", lambda e: (
+        clear_search() if e.x > state.get("search_w", 302) - 36
+        and search_var.get() not in ("", PLACEHOLDER)
+        else search_entry.focus_set()))
+
+    def clear_search():
+        search_var.set(PLACEHOLDER)
+        search_entry.configure(fg=FAINT)
+        draw_search_box()
+        render()
     PLACEHOLDER = "Cari aplikasi..."
     search_var.set(PLACEHOLDER)
     search_entry.configure(fg=FAINT)
@@ -2130,26 +2358,33 @@ def run_gui() -> int:
         if search_var.get() == PLACEHOLDER:
             search_var.set("")
             search_entry.configure(fg=TEXT)
+        draw_search_box()
 
     def search_focus_out(_event):
         if not search_var.get().strip():
             search_var.set(PLACEHOLDER)
             search_entry.configure(fg=FAINT)
+        draw_search_box()
 
     search_entry.bind("<FocusIn>", search_focus_in)
     search_entry.bind("<FocusOut>", search_focus_out)
+    search_entry.bind("<Escape>", lambda e: (clear_search(), root.focus_set()))
+    root.bind_all("<Control-f>", lambda e: search_entry.focus_set())
+    root.bind_all("<Control-F>", lambda e: search_entry.focus_set())
 
     content = tk.Frame(main, bg=BG)
     content.pack(fill="both", expand=True, padx=22)
 
     canvas = tk.Canvas(content, bg=BG, highlightthickness=0)
-    scrollbar = ttk.Scrollbar(content, orient="vertical", command=canvas.yview)
+    scrollbar = tk.Scrollbar(content, orient="vertical", command=canvas.yview,
+                             bg=PANEL, troughcolor=BG, activebackground=BORDER,
+                             highlightthickness=0, bd=0, width=10,
+                             elementborderwidth=0)
     grid_frame = tk.Frame(canvas, bg=BG)
     grid_window = canvas.create_window((0, 0), window=grid_frame, anchor="nw")
     canvas.configure(yscrollcommand=scrollbar.set)
     canvas.pack(side="left", fill="both", expand=True)
-    # scrollbar disembunyikan agar bersih; gulir pakai roda mouse
-    # scrollbar.pack(side="right", fill="y")
+    scrollbar.pack(side="right", fill="y")
     grid_frame.bind("<Configure>",
                     lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
 
@@ -2214,7 +2449,8 @@ def run_gui() -> int:
 
     def draw_avatar(canvas, cx, cy, radius, app):
         kind_colors = {"flatpak": "#f2762e", "tar": "#2bb3a3",
-                       "appimage": "#3d9bdc", "system": "#7c5cff"}
+                       "appimage": "#3d9bdc"}
+        # Aplikasi sistem: warna dari hash nama agar tidak seragam ungu
         color = kind_colors.get(app.get("kind")) or \
             AVATAR_COLORS[sum(app["name"].encode()) % len(AVATAR_COLORS)]
         canvas.create_oval(cx - radius, cy - radius, cx + radius, cy + radius,
@@ -2242,7 +2478,22 @@ def run_gui() -> int:
                     and query not in app["name"].lower():
                 continue
             out.append(app)
+        out.sort(key=lambda a: a["display_name"].lower())
         return out
+
+    def update_status_context(shown=None):
+        titles = {k: label for k, _i, label, _c in nav_items}
+        query = search_var.get().strip()
+        if query and query != PLACEHOLDER:
+            set_status(f"{shown} hasil untuk '{query}' · "
+                       f"{titles.get(state['filter'], '')}")
+        elif state["filter"] == "system":
+            set_status(f"{len(state['system_apps'])} aplikasi GUI terpasang "
+                       f"di sistem")
+        else:
+            set_status(f"{len(state['apps'])} aplikasi di perpustakaan · "
+                       f"{sum(1 for a in state['apps'] if a.get('installed'))} "
+                       f"terpasang")
 
     def render():
         titles = {k: label for k, _i, label, _c in nav_items}
@@ -2250,19 +2501,27 @@ def run_gui() -> int:
         for child in grid_frame.winfo_children():
             child.destroy()
         state["images"] = []
+        state["card_canvases"] = []
+        for k in nav_canvases:
+            draw_nav(k)
+        draw_search_box()
         apps = visible_apps()
+        update_status_context(len(apps))
         if not apps:
             empty = tk.Frame(grid_frame, bg=BG)
             empty.pack(fill="both", expand=True, pady=80)
-            if state["filter"] == "system":
+            query = search_var.get().strip()
+            if query and query != PLACEHOLDER:
+                text = f"Tidak ada hasil untuk '{query}'.\nCoba kata kunci lain atau hapus pencarian (Esc)."
+            elif state["filter"] == "system":
                 text = "Tidak ada aplikasi GUI terdeteksi di sistem."
             elif state["apps"]:
-                text = "Tidak ada aplikasi yang cocok dengan saringan/pencarian."
+                text = "Tidak ada aplikasi pada saringan ini."
             else:
-                text = ("Perpustakaan masih kosong.\n"
-                        "Tambahkan berkas .tar.gz, .AppImage, atau .flatpak —\n"
-                        "convert2native mengemasnya jadi paket native dan\n"
-                        "mengelolanya dari sini: pasang, jalankan, copot, perbarui.")
+                text = ("Perpustakaan masih kosong.\n\n"
+                        "1  Pilih berkas .tar.gz, .AppImage, atau .flatpak\n"
+                        "2  convert2native mengemasnya jadi paket native\n"
+                        "3  Pasang, jalankan, copot, dan perbarui dari sini")
             tk.Label(empty, text=text, bg=BG, fg=MUTED, font=("Sans", 12),
                      justify="center").pack()
             if not state["apps"]:
@@ -2278,12 +2537,24 @@ def run_gui() -> int:
             row, col = divmod(index, columns)
             selected = state["selected"] is app
             card = tk.Canvas(grid_frame, width=card_w, height=card_h, bg=BG,
-                             highlightthickness=0, cursor="hand2")
+                             highlightthickness=0, cursor="hand2", takefocus=1)
             card.grid(row=row, column=col, padx=7, pady=7, sticky="nw")
+            state["card_canvases"].append(card)
+
+            def draw_card_border(c=card, is_selected=selected):
+                c.delete("border")
+                focused = root.focus_get() is c
+                rounded_rect(c, 2, 2, card_w - 2, card_h - 2, 16, fill="",
+                             outline="#9cc4ff" if focused else
+                             (ACCENT if is_selected else BORDER),
+                             width=3 if (focused or is_selected) else 1,
+                             tags="border")
+
             rounded_rect(card, 2, 2, card_w - 2, card_h - 2, 16,
-                         fill=CARD_HOVER if selected else CARD,
-                         outline=ACCENT if selected else BORDER,
-                         width=3 if selected else 1)
+                         fill=CARD_HOVER if selected else CARD, outline="")
+            draw_card_border()
+            card.bind("<FocusIn>", lambda e, d=draw_card_border: d())
+            card.bind("<FocusOut>", lambda e, d=draw_card_border: d())
             if selected:
                 card.create_oval(card_w - 38, 14, card_w - 14, 38,
                                  fill=ACCENT, outline="")
@@ -2297,25 +2568,81 @@ def run_gui() -> int:
                 card.create_image(card_w / 2, 76, image=image)
             else:
                 draw_avatar(card, card_w / 2, 76, 42, app)
-            name = app["display_name"]
-            if len(name) > 20:
-                name = name[:19] + "…"
-            card.create_text(card_w / 2, 142, text=name, fill=TEXT,
-                             font=("Sans", 13, "bold"))
+            card.create_text(
+                card_w / 2, 142,
+                text=fit_text(app["display_name"], ("Sans", 13, "bold"),
+                              card_w - 24),
+                fill=TEXT, font=("Sans", 13, "bold"))
             version = app.get("version") or ""
             kind = KIND_LABEL.get(app.get("kind"), "")
             card.create_text(card_w / 2, 166,
                              text=f"{version} · {kind}".strip(" ·"),
                              fill=MUTED, font=("Sans", 10))
             if app.get("kind") == "system":
-                pill(card, card_w / 2, 196, "Terpasang di sistem", GREEN, GREEN_BG)
+                category = (app.get("categories") or ["Sistem"])[0]
+                pill(card, card_w / 2, 196, category, "#7db4ff", PANEL)
             elif app.get("installed"):
                 label = f"Terpasang {app.get('installed_version') or ''}".strip()
                 pill(card, card_w / 2, 196, label, GREEN, GREEN_BG)
             else:
                 pill(card, card_w / 2, 196, "Belum terpasang", AMBER, AMBER_BG)
-            card.bind("<Button-1>", lambda e, target=app: select_app(target))
+            def card_click(event, target=app, c=card):
+                c.focus_set()
+                if event.x > card_w - 48 and event.y < 48:
+                    select_app(target)
+                    root.after_idle(lambda: show_card_menu(target, c))
+                else:
+                    select_app(target)
+
+            card.bind("<Button-1>", card_click)
+            card.bind("<Button-3>",
+                      lambda e, target=app, c=card: show_card_menu(target, c))
+            card.bind("<Return>", lambda e, target=app: select_app(target))
+            card.bind("<space>", lambda e, target=app: select_app(target))
+            card.bind("<Double-Button-1>",
+                      lambda e, target=app: do_launch(target)
+                      if target.get("installed") else None)
+            for keysym, delta in (("<Left>", -1), ("<Right>", 1),
+                                  ("<Up>", -columns), ("<Down>", columns)):
+                card.bind(keysym, lambda e, i=index, d=delta:
+                          focus_card(i + d))
         render_detail()
+
+    def focus_card(index):
+        cards = state["card_canvases"]
+        if 0 <= index < len(cards):
+            cards[index].focus_set()
+            apps = visible_apps()
+            if index < len(apps):
+                state["selected"] = apps[index]
+                render()
+                root.after_idle(lambda: state["card_canvases"][index].focus_set()
+                                if index < len(state["card_canvases"]) else None)
+
+    def show_card_menu(app, card):
+        menu = tk.Menu(root, tearoff=0, bg=PANEL, fg=TEXT,
+                       activebackground=ACCENT, activeforeground="white",
+                       font=("Sans", 11), bd=0)
+        if app.get("installed"):
+            menu.add_command(label="Jalankan", command=lambda: do_launch(app))
+        if app.get("kind") != "system":
+            menu.add_command(
+                label="Perbarui / Pasang Ulang" if app.get("installed")
+                else "Pasang ke Sistem",
+                command=lambda: do_install(app))
+            if app.get("installed"):
+                menu.add_command(label="Copot dari Sistem",
+                                 command=lambda: do_uninstall(app))
+            menu.add_separator()
+            menu.add_command(label="Perbarui dari Berkas Baru…",
+                             command=lambda: open_add_dialog(update_of=app))
+            menu.add_command(label="Buka Folder Paket",
+                             command=lambda: open_package_folder(app))
+            menu.add_command(label="Hapus dari Perpustakaan",
+                             command=lambda: do_remove_from_library(app))
+        x = card.winfo_rootx() + int(card["width"]) - 10
+        y = card.winfo_rooty() + 44
+        menu.tk_popup(x, y)
 
     def select_app(app):
         state["selected"] = app
@@ -2332,36 +2659,74 @@ def run_gui() -> int:
         detail.pack(side="right", fill="y", padx=(14, 0), pady=(0, 14))
         pad = {"padx": 18}
 
-        hero = tk.Canvas(detail, width=302, height=158, bg=PANEL,
+        # Aksi menempel di bawah (selalu terjangkau), info di atas bisa digulir
+        actions_frame = tk.Frame(detail, bg=PANEL)
+        actions_frame.pack(side="bottom", fill="x", pady=(6, 12))
+        tk.Frame(detail, bg=BORDER, height=1).pack(side="bottom", fill="x",
+                                                   padx=18)
+        detail_canvas = tk.Canvas(detail, bg=PANEL, highlightthickness=0,
+                                  width=290)
+        detail_scroll = tk.Scrollbar(detail, orient="vertical",
+                                     command=detail_canvas.yview, bg=PANEL,
+                                     troughcolor=PANEL,
+                                     activebackground=BORDER,
+                                     highlightthickness=0, bd=0, width=10,
+                                     elementborderwidth=0)
+        detail_canvas.configure(yscrollcommand=detail_scroll.set)
+        detail_canvas.pack(side="left", fill="both", expand=True)
+        detail_scroll.pack(side="right", fill="y")
+        inner = tk.Frame(detail_canvas, bg=PANEL, width=284)
+        inner_window = detail_canvas.create_window((0, 0), window=inner,
+                                                   anchor="nw")
+        inner.bind("<Configure>", lambda e: detail_canvas.configure(
+            scrollregion=detail_canvas.bbox("all")))
+        detail_canvas.bind("<Configure>", lambda e: detail_canvas.itemconfigure(
+            inner_window, width=e.width))
+        detail_canvas.bind("<Button-4>",
+                           lambda e: detail_canvas.yview_scroll(-1, "units"))
+        detail_canvas.bind("<Button-5>",
+                           lambda e: detail_canvas.yview_scroll(1, "units"))
+
+        hero = tk.Canvas(inner, width=284, height=158, bg=PANEL,
                          highlightthickness=0)
         hero.pack(fill="x")
-        hero.create_oval(120, -130, 430, 130, fill="#1b2c52", outline="")
+        hero.create_oval(110, -130, 420, 130, fill="#1b2c52", outline="")
         hero.create_oval(-160, 40, 90, 290, fill="#16264a", outline="")
         image = load_icon_image(app, 104)
         if image is not None:
-            hero.create_image(151, 64, image=image)
+            hero.create_image(142, 64, image=image)
         else:
-            draw_avatar(hero, 151, 64, 46, app)
-        hero.create_text(151, 130, text=app["display_name"], fill=TEXT,
-                         font=("Sans", 18, "bold"))
+            draw_avatar(hero, 142, 64, 46, app)
+        hero.create_text(142, 130,
+                         text=fit_text(app["display_name"],
+                                       ("Sans", 18, "bold"), 262),
+                         fill=TEXT, font=("Sans", 18, "bold"))
+        # tombol tutup panel
+        hero.create_oval(250, 10, 276, 36, fill=PANEL, outline=BORDER)
+        hero.create_text(263, 23, text="×", fill=MUTED,
+                         font=("Sans", 15, "bold"))
+        hero.bind("<Button-1>", lambda e: close_detail()
+                  if e.x > 244 and e.y < 42 else None)
         version = app.get("version") or ""
         kind = KIND_LABEL.get(app.get("kind"), "")
-        hero.create_text(151, 150, text=f"{version} · {kind}".strip(" ·"),
+        hero.create_text(142, 150, text=f"{version} · {kind}".strip(" ·"),
                          fill=MUTED, font=("Sans", 11))
 
         if app.get("description"):
-            desc = tk.Frame(detail, bg=PANEL)
+            desc = tk.Frame(inner, bg=PANEL)
             desc.pack(fill="x", pady=(10, 2), **pad)
-            tk.Label(desc, text="⬡", bg=PANEL, fg="#7db4ff",
-                     font=("Sans", 13)).pack(side="left", padx=(0, 8))
+            desc_icon = tk.Canvas(desc, width=20, height=20, bg=PANEL,
+                                  highlightthickness=0)
+            desc_icon.pack(side="left", padx=(0, 8), pady=2)
+            draw_icon(desc_icon, "cube", 10, 10, 17, "#7db4ff")
             tk.Label(desc, text=app["description"], bg=PANEL, fg=TEXT,
                      font=("Sans", 11), wraplength=230,
                      justify="left").pack(side="left")
-        tk.Frame(detail, bg=BORDER, height=1).pack(fill="x", padx=18, pady=8)
+        tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", padx=18, pady=8)
 
         info_rows = []
         if app.get("kind") == "system":
-            info_rows.append(("✓", GREEN,
+            info_rows.append(("check", GREEN,
                               "Aplikasi sistem — dicopot lewat package manager distro"))
         else:
             if app.get("installed"):
@@ -2369,52 +2734,64 @@ def run_gui() -> int:
                                   f"Status: terpasang "
                                   f"({app.get('installed_version') or app.get('version')})"))
             else:
-                info_rows.append(("◷", AMBER, "Status: belum terpasang"))
+                info_rows.append(("clock", AMBER, "Status: belum terpasang"))
             if app.get("installed_size"):
                 size = app["installed_size"]
                 human = (f"{size / 1024 / 1024:.1f} MiB" if size >= 1024 * 1024
                          else f"{max(1, size // 1024)} KiB")
-                info_rows.append(("▦", MUTED, f"Ukuran terpasang: {human}"))
+                info_rows.append(("archive", MUTED, f"Ukuran terpasang: {human}"))
             if app.get("source"):
-                info_rows.append(("↗", MUTED,
-                                  f"Sumber: {Path(app['source']).name}"))
+                info_rows.append(("doc", MUTED,
+                                  "Sumber: " + fit_text(
+                                      Path(app["source"]).name,
+                                      ("Sans", 10), 196, middle=True)))
             packages = app.get("packages") or {}
             if packages:
                 labels = {"deb": ".deb", "rpm": ".rpm", "pkg": ".pkg.tar.zst"}
-                info_rows.append(("⬡", MUTED, "Paket: " + ", ".join(
+                info_rows.append(("cube", MUTED, "Paket: " + ", ".join(
                     labels.get(fmt, fmt) for fmt in sorted(packages))))
         for icon, color, text in info_rows:
-            row_frame = tk.Frame(detail, bg=PANEL)
+            row_frame = tk.Frame(inner, bg=PANEL)
             row_frame.pack(fill="x", pady=2, **pad)
-            tk.Label(row_frame, text=icon, bg=PANEL, fg=color,
-                     font=("Sans", 12, "bold"), width=2).pack(side="left")
+            icon_canvas = tk.Canvas(row_frame, width=20, height=20, bg=PANEL,
+                                    highlightthickness=0)
+            icon_canvas.pack(side="left", pady=1)
+            draw_icon(icon_canvas, icon, 10, 10, 16, color)
             tk.Label(row_frame, text=text, bg=PANEL, fg=TEXT,
-                     font=("Sans", 10), wraplength=232,
-                     justify="left").pack(side="left", padx=(4, 0))
+                     font=("Sans", 10), wraplength=226,
+                     justify="left").pack(side="left", padx=(6, 0))
+        tk.Frame(inner, bg=PANEL, height=12).pack()
 
-        tk.Frame(detail, bg=PANEL, height=10).pack()
-
-        def action(text, command, bg=PANEL, fg=TEXT, bold=False, outline=BORDER):
-            make_button(detail, text, command, bg=bg, fg=fg, width=266,
-                        height=38, bold=bold, outline=outline).pack(
-                            pady=3, **pad)
+        def action(text, command, bg=PANEL, fg=TEXT, bold=False,
+                   outline=BORDER, icon=None):
+            make_button(actions_frame, text, command, bg=bg, fg=fg, width=266,
+                        height=38, bold=bold, outline=outline,
+                        icon=icon).pack(pady=3, **pad)
 
         if app.get("installed"):
-            action("▶   Jalankan", lambda: do_launch(app),
-                   bg=ACCENT, fg="white", bold=True, outline=ACCENT)
+            action("Jalankan", lambda: do_launch(app), bg=ACCENT, fg="white",
+                   bold=True, outline=ACCENT, icon="play")
         if app.get("kind") != "system":
             if app.get("installed"):
-                action("⚒   Perbarui / Pasang Ulang", lambda: do_install(app))
-                action("🗑   Copot dari Sistem", lambda: do_uninstall(app),
-                       bg=RED, fg="white", bold=True, outline=RED)
+                action("Perbarui / Pasang Ulang", lambda: do_install(app),
+                       icon="refresh")
+                action("Copot dari Sistem", lambda: do_uninstall(app),
+                       bg=RED, fg="white", bold=True, outline=RED,
+                       icon="trash")
             else:
-                action("⬇   Pasang ke Sistem", lambda: do_install(app),
-                       bg=ACCENT, fg="white", bold=True, outline=ACCENT)
+                action("Pasang ke Sistem", lambda: do_install(app),
+                       bg=ACCENT, fg="white", bold=True, outline=ACCENT,
+                       icon="download")
             action("Perbarui dari Berkas Baru…",
-                   lambda: open_add_dialog(update_of=app))
-            action("📁   Buka Folder Paket", lambda: open_package_folder(app))
-            action("🗑   Hapus dari Perpustakaan",
-                   lambda: do_remove_from_library(app))
+                   lambda: open_add_dialog(update_of=app), icon="doc")
+            action("Buka Folder Paket", lambda: open_package_folder(app),
+                   icon="folder")
+            action("Hapus dari Perpustakaan",
+                   lambda: do_remove_from_library(app), icon="archive")
+
+    def close_detail():
+        state["selected"] = None
+        render()
 
     # ---------- aksi ---------- #
     def run_async(label, work, after=None):
@@ -2429,7 +2806,7 @@ def run_gui() -> int:
                 if after:
                     root.after(0, after)
             except ConvertError as exc:
-                root.after(0, lambda: messagebox.showerror("convert2native", str(exc)))
+                root.after(0, lambda: show_message("Gagal", str(exc)))
                 set_status(f"Gagal: {exc}")
             finally:
                 state["busy"] = False
@@ -2454,45 +2831,106 @@ def run_gui() -> int:
                     state["selected"] = next(
                         (a for a in pool if a["name"] == name), None)
                 render()
-                set_status(f"{len(apps)} aplikasi di perpustakaan · "
-                           f"{sum(1 for a in apps if a.get('installed'))} terpasang")
 
             root.after(0, apply)
 
         threading.Thread(target=work, daemon=True).start()
+
+    # ---------- dialog kustom berbahasa Indonesia ---------- #
+    def ask_confirm(title, message, confirm_label, destructive=False):
+        """Konfirmasi kustom; fokus default Batal untuk aksi berkonsekuensi."""
+        dialog = tk.Toplevel(root)
+        dialog.title(title)
+        dialog.configure(bg=BG)
+        dialog.transient(root)
+        dialog.resizable(False, False)
+        result = {"ok": False}
+        tk.Label(dialog, text=title, bg=BG, fg=TEXT,
+                 font=("Sans", 14, "bold")).pack(anchor="w", padx=20,
+                                                 pady=(18, 6))
+        tk.Label(dialog, text=message, bg=BG, fg=MUTED, font=("Sans", 11),
+                 wraplength=400, justify="left").pack(anchor="w", padx=20)
+        buttons = tk.Frame(dialog, bg=BG)
+        buttons.pack(fill="x", padx=20, pady=18)
+
+        def finish(ok):
+            result["ok"] = ok
+            dialog.destroy()
+
+        cancel_btn = make_button(buttons, "Batal", lambda: finish(False),
+                                 width=130, height=42)
+        cancel_btn.pack(side="right", padx=(10, 0))
+        confirm_btn = make_button(
+            buttons, confirm_label, lambda: finish(True),
+            bg=RED if destructive else ACCENT, fg="white", width=170,
+            height=42, bold=True, outline=RED if destructive else ACCENT)
+        confirm_btn.pack(side="right")
+        dialog.bind("<Escape>", lambda e: finish(False))
+        dialog.protocol("WM_DELETE_WINDOW", lambda: finish(False))
+        dialog.update_idletasks()
+        x = root.winfo_rootx() + (root.winfo_width() - dialog.winfo_width()) // 2
+        y = root.winfo_rooty() + (root.winfo_height() - dialog.winfo_height()) // 2
+        dialog.geometry(f"+{max(0, x)}+{max(0, y)}")
+        dialog.grab_set()
+        (cancel_btn if destructive else confirm_btn).focus_set()
+        root.wait_window(dialog)
+        return result["ok"]
+
+    def show_message(title, message, parent=None):
+        dialog = tk.Toplevel(parent or root)
+        dialog.title(title)
+        dialog.configure(bg=BG)
+        dialog.transient(parent or root)
+        dialog.resizable(False, False)
+        tk.Label(dialog, text=title, bg=BG, fg=TEXT,
+                 font=("Sans", 14, "bold")).pack(anchor="w", padx=20,
+                                                 pady=(18, 6))
+        tk.Label(dialog, text=message, bg=BG, fg=MUTED, font=("Sans", 11),
+                 wraplength=420, justify="left").pack(anchor="w", padx=20)
+        ok_btn = make_button(dialog, "Mengerti", dialog.destroy, bg=ACCENT,
+                             fg="white", width=150, height=42, bold=True,
+                             outline=ACCENT)
+        ok_btn.pack(anchor="e", padx=20, pady=18)
+        dialog.bind("<Escape>", lambda e: dialog.destroy())
+        dialog.grab_set()
+        ok_btn.focus_set()
+        (parent or root).wait_window(dialog)
 
     def do_launch(app):
         try:
             launch_app(app)
             set_status(f"Menjalankan {app['display_name']} …")
         except ConvertError as exc:
-            messagebox.showerror("convert2native", str(exc))
+            show_message("Gagal menjalankan", str(exc))
 
     def do_install(app):
-        if not messagebox.askyesno(
+        if not ask_confirm(
                 "Pasang aplikasi",
                 f"Pasang {app['display_name']} {app.get('version', '')} ke sistem?\n"
-                "Kamu akan diminta kata sandi administrator."):
+                "Kamu akan diminta kata sandi administrator.",
+                "Ya, pasang", destructive=True):
             return
         run_async(f"Memasang {app['display_name']} …",
                   lambda: install_app(app, log=set_status),
                   after=lambda: refresh(app["name"]))
 
     def do_uninstall(app):
-        if not messagebox.askyesno(
+        if not ask_confirm(
                 "Copot aplikasi",
                 f"Copot {app['display_name']} dari sistem?\n"
-                "Aplikasinya tetap ada di perpustakaan dan bisa dipasang lagi."):
+                "Aplikasinya tetap ada di perpustakaan dan bisa dipasang lagi.",
+                "Ya, copot", destructive=True):
             return
         run_async(f"Mencopot {app['display_name']} …",
                   lambda: uninstall_app(app, log=set_status),
                   after=lambda: refresh(app["name"]))
 
     def do_remove_from_library(app):
-        if not messagebox.askyesno(
+        if not ask_confirm(
                 "Hapus dari perpustakaan",
                 f"Hapus {app['display_name']} dari perpustakaan convert2native?\n"
-                "Ini tidak mencopotnya dari sistem dan tidak menghapus berkas paketnya."):
+                "Ini tidak mencopotnya dari sistem dan tidak menghapus berkas paketnya.",
+                "Ya, hapus", destructive=True):
             return
         remove_from_library(app["name"])
         state["selected"] = None
@@ -2505,8 +2943,8 @@ def run_gui() -> int:
                 folder = str(Path(path).parent)
                 break
         if not folder:
-            messagebox.showwarning("convert2native",
-                                   "Berkas paketnya tidak ditemukan lagi.")
+            show_message("Folder tidak ditemukan",
+                         "Berkas paketnya tidak ditemukan lagi.")
             return
         opener = shutil.which("xdg-open")
         if opener:
@@ -2514,10 +2952,56 @@ def run_gui() -> int:
                              stderr=subprocess.DEVNULL)
 
     # ---------- dialog tambah / perbarui ---------- #
+    def _gui_config():
+        try:
+            return json.loads((data_dir() / "gui.json").read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def _save_gui_config(config):
+        try:
+            data_dir().mkdir(parents=True, exist_ok=True)
+            (data_dir() / "gui.json").write_text(json.dumps(config))
+        except OSError:
+            pass
+
+    def pick_file_dialog(parent, title):
+        """File chooser GTK (zenity) bila ada; mulai di Downloads/terakhir."""
+        config = _gui_config()
+        start_dir = config.get("last_dir") or str(Path.home() / "Downloads")
+        if not Path(start_dir).is_dir():
+            start_dir = str(Path.home())
+        zenity = shutil.which("zenity")
+        if zenity:
+            proc = subprocess.run(
+                [zenity, "--file-selection", f"--title={title}",
+                 f"--filename={start_dir}/",
+                 "--file-filter=Paket aplikasi | *.tar.gz *.tgz *.tar.xz "
+                 "*.AppImage *.flatpak",
+                 "--file-filter=Semua berkas | *"],
+                capture_output=True, text=True)
+            path = proc.stdout.strip()
+            if proc.returncode == 0 and path:
+                config["last_dir"] = str(Path(path).parent)
+                _save_gui_config(config)
+                return path
+            return ""
+        path = filedialog.askopenfilename(
+            parent=parent, title=title, initialdir=start_dir,
+            filetypes=[("Paket aplikasi",
+                        "*.tar.gz *.tgz *.tar.xz *.AppImage *.flatpak"),
+                       ("Semua berkas", "*.*")])
+        if path:
+            config["last_dir"] = str(Path(path).parent)
+            _save_gui_config(config)
+        return path or ""
+
     def open_add_dialog(update_of=None):
         dialog = tk.Toplevel(root)
         dialog.title("Perbarui aplikasi" if update_of else "Tambah aplikasi")
-        dialog.geometry("720x780")
+        height = min(740, root.winfo_screenheight() - 90)
+        dialog.geometry(f"700x{height}")
+        dialog.minsize(640, 560)
         dialog.configure(bg=BG)
         dialog.transient(root)
 
@@ -2529,10 +3013,13 @@ def run_gui() -> int:
         vars_["arch"].set("x86_64")
         vars_["license"].set("custom")
         vars_["out"].set(str(Path.home() / "convert2native-hasil"))
-        fmt_vars = {fmt: tk.BooleanVar(value=True) for fmt in ("deb", "rpm", "pkg")}
+        # Default: format distro tuan rumah saja (semua bila tidak dikenal)
+        fmt_vars = {fmt: tk.BooleanVar(value=(family is None or fmt == family))
+                    for fmt in ("deb", "rpm", "pkg")}
         terminal_var = tk.BooleanVar(value=False)
         auto_deps_var = tk.BooleanVar(value=True)
-        install_var = tk.BooleanVar(value=True)
+        install_var = tk.BooleanVar(value=False)
+        busy = {"inspecting": False, "generation": 0}
         if update_of:
             vars_["name"].set(update_of["name"])
             vars_["display_name"].set(update_of["display_name"])
@@ -2542,36 +3029,60 @@ def run_gui() -> int:
         body.columnconfigure(1, weight=1)
         body.columnconfigure(3, weight=1)
 
-        def label(text, row, col=0):
-            tk.Label(body, text=text, bg=BG, fg=MUTED).grid(
+        def label(parent, text, row, col=0):
+            tk.Label(parent, text=text, bg=BG, fg=MUTED).grid(
                 row=row, column=col, sticky="w", padx=(0, 8), pady=3)
 
-        def entry(key, row, col=1, span=1):
-            ttk.Entry(body, textvariable=vars_[key]).grid(
-                row=row, column=col, columnspan=span, sticky="ew", pady=3)
+        def entry(parent, key, row, col=1, span=1):
+            ttk.Entry(parent, textvariable=vars_[key]).grid(
+                row=row, column=col, columnspan=span, sticky="ew", pady=3,
+                padx=(0, 12 if col == 1 and span == 1 else 0))
 
         row = 0
         tk.Label(body, text=("Pilih berkas versi baru (.tar.gz / .AppImage / .flatpak)"
                              if update_of else
                              "Pilih berkas .tar.gz, .AppImage, atau .flatpak"),
                  bg=BG, fg=TEXT, font=("Sans", 13, "bold")).grid(
+                     row=row, column=0, columnspan=4, sticky="w", pady=(0, 4))
+        row += 1
+        tk.Label(body, text="Metadata terisi otomatis dari isi berkas — "
+                            "biasanya cukup pilih berkas lalu konversi.",
+                 bg=BG, fg=MUTED, font=("Sans", 10)).grid(
                      row=row, column=0, columnspan=4, sticky="w", pady=(0, 10))
         row += 1
-        label("Berkas sumber", row)
-        entry("source", row, span=2)
+        label(body, "Berkas sumber", row)
+        entry(body, "source", row, span=2)
 
-        log_box = tk.Text(body, height=8, bg=PANEL, fg=TEXT,
+        log_box = tk.Text(body, height=6, bg=PANEL, fg=TEXT,
                           insertbackground=TEXT, relief="flat",
-                          font=("Monospace", 9), wrap="word")
+                          font=("Monospace", 10), wrap="word")
 
         def log(message):
             dialog.after(0, lambda: (log_box.insert("end", message + "\n"),
                                      log_box.see("end")))
 
+        progress = ttk.Progressbar(body, mode="indeterminate")
+
+        def set_busy(on, text=""):
+            busy["inspecting"] = on
+            pick_btn.configure(state="disabled" if on else "normal")
+            convert_btn.configure(state="disabled" if on else "normal",
+                                  text=text or convert_label())
+            if on:
+                progress.grid(row=progress_row, column=0, columnspan=4,
+                              sticky="ew", pady=(6, 0))
+                progress.start(12)
+            else:
+                progress.stop()
+                progress.grid_remove()
+
         def inspect_async():
             source = vars_["source"].get().strip()
-            if not source:
+            if not source or busy["inspecting"]:
                 return
+            busy["generation"] += 1
+            generation = busy["generation"]
+            set_busy(True, "Memeriksa berkas…")
             log(f"Memeriksa {Path(source).name} …")
 
             def work():
@@ -2580,6 +3091,8 @@ def run_gui() -> int:
                     meta = info["meta"]
 
                     def fill():
+                        if generation != busy["generation"]:
+                            return
                         for key in ("name", "display_name", "version", "arch",
                                     "description", "homepage", "license"):
                             if meta.get(key) and not (update_of and key == "name"):
@@ -2588,6 +3101,7 @@ def run_gui() -> int:
                         for fmt in ("deb", "rpm", "pkg"):
                             vars_[f"depends_{fmt}"].set(
                                 ", ".join(info["detected_depends"].get(fmt, [])))
+                        update_preview()
 
                     dialog.after(0, fill)
                     log(f"Jenis: {KIND_LABEL.get(info['kind'], info['kind'])} · "
@@ -2595,95 +3109,178 @@ def run_gui() -> int:
                         f"{info['installed_size'] / 1024 / 1024:.1f} MiB")
                     for warning in info["warnings"]:
                         log(f"PERINGATAN: {warning}")
-                    log("Metadata terisi otomatis — periksa lalu klik Konversi.")
+                    log("Metadata terisi otomatis — periksa pratinjau lalu konversi.")
                 except ConvertError as exc:
                     log(f"Gagal memeriksa: {exc}")
+                finally:
+                    dialog.after(0, lambda: set_busy(False))
 
             threading.Thread(target=work, daemon=True).start()
 
         def pick_source():
-            path = filedialog.askopenfilename(
-                parent=dialog, title="Pilih .tar.gz / .AppImage / .flatpak",
-                filetypes=[("Paket aplikasi",
-                            "*.tar.gz *.tgz *.tar.xz *.AppImage *.flatpak"),
-                           ("Semua berkas", "*.*")])
+            path = pick_file_dialog(
+                dialog, "Pilih .tar.gz / .AppImage / .flatpak")
             if path:
                 vars_["source"].set(path)
                 inspect_async()
 
-        ttk.Button(body, text="Pilih…", command=pick_source).grid(
-            row=row, column=3, sticky="e", padx=(8, 0))
+        pick_btn = ttk.Button(body, text="Pilih…", command=pick_source)
+        pick_btn.grid(row=row, column=3, sticky="e", padx=(8, 0))
         row += 1
-        label("Nama paket", row); entry("name", row)
-        label("Nama tampil", row, 2); entry("display_name", row, 3)
+        label(body, "Nama paket", row); entry(body, "name", row)
+        label(body, "Nama tampil", row, 2); entry(body, "display_name", row, 3)
         row += 1
-        label("Versi", row); entry("version", row)
-        label("Release", row, 2); entry("release", row, 3)
+        label(body, "Versi", row); entry(body, "version", row)
+        label(body, "Release", row, 2); entry(body, "release", row, 3)
         row += 1
-        label("Arsitektur", row)
-        ttk.Combobox(body, textvariable=vars_["arch"], state="readonly",
+        label(body, "Deskripsi", row); entry(body, "description", row, span=3)
+        row += 1
+        options = tk.Frame(body, bg=BG)
+        options.grid(row=row, column=0, columnspan=4, sticky="w", pady=(10, 2))
+        tk.Label(options, text="Format hasil:", bg=BG, fg=MUTED).pack(side="left")
+        for fmt, text in (("deb", ".deb"), ("rpm", ".rpm"),
+                          ("pkg", ".pkg.tar.zst")):
+            ttk.Checkbutton(options, text=text, variable=fmt_vars[fmt],
+                            command=lambda: update_preview()).pack(
+                                side="left", padx=6)
+        row += 1
+        ttk.Checkbutton(
+            body,
+            text="Pasang ke sistem setelah konversi (meminta kata sandi admin)",
+            variable=install_var,
+            command=lambda: convert_btn.configure(text=convert_label())).grid(
+                row=row, column=0, columnspan=4, sticky="w", pady=4)
+        row += 1
+        preview_var = tk.StringVar(value="Pratinjau hasil muncul setelah "
+                                         "berkas dipilih.")
+        tk.Label(body, textvariable=preview_var, bg=PANEL, fg=MUTED,
+                 font=("Sans", 10), wraplength=640, justify="left",
+                 padx=12, pady=8).grid(row=row, column=0, columnspan=4,
+                                        sticky="ew", pady=(6, 2))
+        row += 1
+
+        # --- pengaturan lanjutan (terlipat) --- #
+        advanced = tk.Frame(body, bg=BG)
+        advanced.columnconfigure(1, weight=1)
+        advanced.columnconfigure(3, weight=1)
+        advanced_row = row
+        advanced_open = {"on": False}
+
+        def toggle_advanced():
+            advanced_open["on"] = not advanced_open["on"]
+            if advanced_open["on"]:
+                advanced.grid(row=advanced_row, column=0, columnspan=4,
+                              sticky="ew")
+                advanced_btn.configure(text="▾  Pengaturan lanjutan")
+            else:
+                advanced.grid_remove()
+                advanced_btn.configure(text="▸  Pengaturan lanjutan")
+
+        advanced_btn = ttk.Button(body, text="▸  Pengaturan lanjutan",
+                                  command=toggle_advanced)
+        advanced_btn.grid(row=row, column=0, columnspan=4, sticky="w",
+                          pady=(8, 2))
+        row += 1
+        arow = 0
+        label(advanced, "Arsitektur", arow)
+        ttk.Combobox(advanced, textvariable=vars_["arch"], state="readonly",
                      values=["x86_64", "aarch64", "all"]).grid(
-                         row=row, column=1, sticky="ew", pady=3)
-        label("Lisensi", row, 2); entry("license", row, 3)
-        row += 1
-        label("Maintainer", row); entry("maintainer", row, span=3)
-        row += 1
-        label("Deskripsi", row); entry("description", row, span=3)
-        row += 1
-        label("Homepage", row); entry("homepage", row, span=3)
-        row += 1
-        label("Dependensi .deb", row); entry("depends_deb", row, span=3)
-        row += 1
-        label("Dependensi .rpm", row); entry("depends_rpm", row, span=3)
-        row += 1
-        label("Dependensi Arch", row); entry("depends_pkg", row, span=3)
-        row += 1
-        label("Folder hasil", row); entry("out", row, span=2)
-        ttk.Button(body, text="Pilih…",
+                         row=arow, column=1, sticky="ew", pady=3, padx=(0, 12))
+        label(advanced, "Lisensi", arow, 2); entry(advanced, "license", arow, 3)
+        arow += 1
+        label(advanced, "Maintainer (boleh kosong)", arow)
+        entry(advanced, "maintainer", arow, span=3)
+        arow += 1
+        label(advanced, "Homepage", arow); entry(advanced, "homepage", arow, span=3)
+        arow += 1
+        label(advanced, "Dependensi .deb (cth: libc6, libstdc++6)", arow)
+        entry(advanced, "depends_deb", arow, span=3)
+        arow += 1
+        label(advanced, "Dependensi .rpm (cth: glibc, libstdc++)", arow)
+        entry(advanced, "depends_rpm", arow, span=3)
+        arow += 1
+        label(advanced, "Dependensi Arch (cth: glibc, gcc-libs)", arow)
+        entry(advanced, "depends_pkg", arow, span=3)
+        arow += 1
+        label(advanced, "Folder hasil", arow); entry(advanced, "out", arow, span=2)
+        ttk.Button(advanced, text="Pilih…",
                    command=lambda: vars_["out"].set(
                        filedialog.askdirectory(parent=dialog,
                                                title="Folder hasil")
                        or vars_["out"].get())).grid(
-                           row=row, column=3, sticky="e", padx=(8, 0))
-        row += 1
-        options = tk.Frame(body, bg=BG)
-        options.grid(row=row, column=0, columnspan=4, sticky="w", pady=(10, 2))
-        tk.Label(options, text="Format:", bg=BG, fg=MUTED).pack(side="left")
-        for fmt, text in (("deb", ".deb"), ("rpm", ".rpm"), ("pkg", ".pkg.tar.zst")):
-            ttk.Checkbutton(options, text=text, variable=fmt_vars[fmt]).pack(
-                side="left", padx=6)
-        ttk.Checkbutton(options, text="Deteksi dependensi",
-                        variable=auto_deps_var).pack(side="left", padx=10)
-        ttk.Checkbutton(options, text="Aplikasi terminal",
+                           row=arow, column=3, sticky="e", padx=(8, 0))
+        arow += 1
+        adv_options = tk.Frame(advanced, bg=BG)
+        adv_options.grid(row=arow, column=0, columnspan=4, sticky="w", pady=4)
+        ttk.Checkbutton(adv_options, text="Deteksi dependensi otomatis",
+                        variable=auto_deps_var).pack(side="left", padx=(0, 12))
+        ttk.Checkbutton(adv_options, text="Aplikasi terminal",
                         variable=terminal_var).pack(side="left")
+
+        progress_row = row
         row += 1
-        ttk.Checkbutton(body, text="Pasang ke sistem setelah konversi selesai",
-                        variable=install_var).grid(
-                            row=row, column=0, columnspan=4, sticky="w", pady=4)
-        row += 1
-        log_box.grid(row=row, column=0, columnspan=4, sticky="nsew", pady=(8, 10))
+        log_box.grid(row=row, column=0, columnspan=4, sticky="nsew",
+                     pady=(8, 10))
         body.rowconfigure(row, weight=1)
         row += 1
         buttons = tk.Frame(body, bg=BG)
         buttons.grid(row=row, column=0, columnspan=4, sticky="e")
+
+        def cancel_dialog():
+            if vars_["source"].get().strip() and not ask_confirm(
+                    "Batalkan?",
+                    "Isian dan hasil pemeriksaan berkas akan dibuang.",
+                    "Ya, batalkan", destructive=True):
+                return
+            dialog.destroy()
+
         ttk.Button(buttons, text="Batal",
-                   command=dialog.destroy).pack(side="left", padx=(0, 8))
-        convert_btn = ttk.Button(buttons, text="Konversi & Tambahkan",
+                   command=cancel_dialog).pack(side="left", padx=(0, 8))
+
+        def convert_label():
+            if update_of:
+                return ("Konversi, Perbarui & Pasang" if install_var.get()
+                        else "Konversi & Perbarui")
+            return ("Konversi, Tambahkan & Pasang" if install_var.get()
+                    else "Konversi & Tambahkan")
+
+        convert_btn = ttk.Button(buttons, text=convert_label(),
                                  style="Accent.TButton")
         convert_btn.pack(side="left")
+
+        def update_preview(*_args):
+            name = slugify(vars_["name"].get()) or "aplikasi"
+            version = vars_["version"].get().strip() or "1.0.0"
+            release = vars_["release"].get().strip() or "1"
+            arch = vars_["arch"].get()
+            deb_arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(arch, arch)
+            names = {"deb": f"{name}_{version}-{release}_{deb_arch}.deb",
+                     "rpm": f"{name}-{version}-{release}.{arch}.rpm",
+                     "pkg": f"{name}-{version}-{release}-{arch}.pkg.tar.zst"}
+            chosen = [names[fmt] for fmt, var in fmt_vars.items() if var.get()]
+            if not vars_["source"].get().strip():
+                preview_var.set("Pratinjau hasil muncul setelah berkas dipilih.")
+            elif chosen:
+                preview_var.set(
+                    "Akan dibuat: " + ", ".join(chosen) +
+                    f"\nDi folder {vars_['out'].get()} · terpasang sebagai "
+                    f"/usr/bin/{name} (payload di /opt/{name} bila tarball longgar)")
+            else:
+                preview_var.set("Pilih minimal satu format hasil.")
+
+        for key in ("source", "name", "version", "release", "arch", "out"):
+            vars_[key].trace_add("write", update_preview)
 
         def convert_async():
             source = vars_["source"].get().strip()
             if not source:
-                messagebox.showwarning("convert2native",
-                                       "Pilih dulu berkas sumbernya.",
-                                       parent=dialog)
+                show_message("Berkas belum dipilih",
+                             "Pilih dulu berkas sumbernya.", parent=dialog)
                 return
             formats = [fmt for fmt, var in fmt_vars.items() if var.get()]
             if not formats:
-                messagebox.showwarning("convert2native",
-                                       "Pilih minimal satu format tujuan.",
-                                       parent=dialog)
+                show_message("Format belum dipilih",
+                             "Pilih minimal satu format tujuan.", parent=dialog)
                 return
             overrides = {
                 "name": vars_["name"].get(),
@@ -2699,7 +3296,7 @@ def run_gui() -> int:
                 "depends": {fmt: _split_deps(vars_[f"depends_{fmt}"].get())
                             for fmt in ("deb", "rpm", "pkg")},
             }
-            convert_btn.configure(state="disabled", text="Mengemas…")
+            set_busy(True, "Mengemas…")
 
             def work():
                 try:
@@ -2709,31 +3306,107 @@ def run_gui() -> int:
                     for warning in result["warnings"]:
                         log(f"PERINGATAN: {warning}")
                     entry_app = register_app(result)
-                    log(f"{entry_app['display_name']} masuk perpustakaan.")
+                    installed = False
                     if install_var.get():
                         install_app(entry_app, log=log)
-                    dialog.after(0, lambda: (dialog.destroy(),
-                                             refresh(entry_app["name"])))
+                        installed = True
+                    packages = "\n".join(
+                        f"• {Path(p).name}" for p in
+                        entry_app["packages"].values())
+
+                    def done():
+                        dialog.destroy()
+                        refresh(entry_app["name"])
+                        show_success(entry_app, packages, installed)
+
+                    dialog.after(0, done)
                 except ConvertError as exc:
                     log(f"Gagal: {exc}")
                     dialog.after(0, lambda: (
-                        convert_btn.configure(state="normal",
-                                              text="Konversi & Tambahkan"),
-                        messagebox.showerror("convert2native", str(exc),
-                                             parent=dialog)))
+                        set_busy(False),
+                        show_message("Konversi gagal", str(exc),
+                                     parent=dialog)))
 
             threading.Thread(target=work, daemon=True).start()
 
         convert_btn.configure(command=convert_async)
         log("Tarball harus berisi binary jadi (bukan source code). "
             "Bundle .flatpak butuh ostree/flatpak dan runtime-nya tidak ikut terbundel.")
+        update_preview()
         dialog.grab_set()
+        pick_btn.focus_set()
 
+    def show_success(entry_app, packages, installed):
+        dialog = tk.Toplevel(root)
+        dialog.title("Selesai")
+        dialog.configure(bg=BG)
+        dialog.transient(root)
+        dialog.resizable(False, False)
+        tk.Label(dialog, text=f"{entry_app['display_name']} "
+                              f"{entry_app.get('version', '')} berhasil dibuat",
+                 bg=BG, fg=TEXT, font=("Sans", 14, "bold")).pack(
+                     anchor="w", padx=20, pady=(18, 6))
+        status = ("Sudah terpasang ke sistem." if installed
+                  else "Masuk perpustakaan — pasang dari panel detail kapan pun.")
+        tk.Label(dialog, text=f"{status}\n\nPaket hasil:\n{packages}",
+                 bg=BG, fg=MUTED, font=("Sans", 11), justify="left").pack(
+                     anchor="w", padx=20)
+        buttons = tk.Frame(dialog, bg=BG)
+        buttons.pack(fill="x", padx=20, pady=18)
+        make_button(buttons, "Buka Folder Hasil",
+                    lambda: (open_package_folder(entry_app), dialog.destroy()),
+                    width=190, height=42, icon="folder").pack(
+                        side="left", padx=(0, 10))
+        ok_btn = make_button(buttons, "Tutup", dialog.destroy, bg=ACCENT,
+                             fg="white", width=130, height=42, bold=True,
+                             outline=ACCENT)
+        ok_btn.pack(side="left")
+        dialog.bind("<Escape>", lambda e: dialog.destroy())
+        dialog.grab_set()
+        ok_btn.focus_set()
+
+    # ---------- responsif jendela sempit ---------- #
+    def on_root_configure(event):
+        if event.widget is not root:
+            return
+        width = event.width
+        compact = width < 1040
+        if compact != state["compact"]:
+            state["compact"] = compact
+            sidebar.configure(width=80 if compact else 254)
+            for canvas in nav_canvases.values():
+                canvas.configure(width=52 if compact else 224)
+            for separator in nav_separators:
+                separator.pack_configure(padx=14 if compact else 22)
+            if compact:
+                brand_text.pack_forget()
+                deco.pack_forget()
+            else:
+                brand_text.pack(side="left", padx=(11, 0))
+                deco.pack(side="bottom", fill="x")
+            for k in nav_canvases:
+                draw_nav(k)
+        if width < 1140:
+            subtitle_label.pack_forget()
+        elif not subtitle_label.winfo_ismapped():
+            subtitle_label.pack(anchor="w", padx=(40, 0))
+        search_w = 212 if width < 1140 else 302
+        if search_w != state.get("search_w"):
+            state["search_w"] = search_w
+            search_box.configure(width=search_w)
+            search_box.coords(search_entry_window, 44, 23)
+            search_box.itemconfigure(search_entry_window,
+                                     width=search_w - 74)
+            draw_search_box()
+
+    root.bind("<Configure>", on_root_configure)
     search_var.trace_add("write", lambda *_: render())
     for key in nav_canvases:
         draw_nav(key)
     render()
     refresh()
+    if os.environ.get("CONVERT2NATIVE_OPEN_ADD"):
+        root.after(600, open_add_dialog)
     root.mainloop()
     return 0
 
