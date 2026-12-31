@@ -26,6 +26,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -37,7 +38,7 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 APP_NAME = "Convert2Native"
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 BUILD_EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or int(time.time())
 
 
@@ -357,6 +358,20 @@ def _safe_join(base: Path, member_name: str) -> Path | None:
     return base.joinpath(*parts) if parts else base
 
 
+def sanitize_line(text) -> str:
+    """Satu baris aman untuk field metadata (desktop/control/.PKGINFO)."""
+    return " ".join(str(text or "").replace("\r", " ").replace("\n", " ")
+                    .split())
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def extract_tar(path: Path, dest: Path) -> Extracted:
     dest.mkdir(parents=True, exist_ok=True)
     try:
@@ -364,25 +379,37 @@ def extract_tar(path: Path, dest: Path) -> Extracted:
     except tarfile.TarError as exc:
         raise ConvertError(f"Arsip tar tidak bisa dibuka: {exc}")
     skipped = 0
+    dest_resolved = dest.resolve()
+    deferred_links = []
     with tf:
         for member in tf.getmembers():
             target = _safe_join(dest, member.name)
             if target is None:
                 skipped += 1
                 continue
+            if member.issym() or member.islnk():
+                # Symlink/hardlink dibuat paling akhir, setelah semua berkas
+                # reguler selesai — entri berikutnya tidak bisa menulis
+                # menembus symlink ke luar dest.
+                deferred_links.append((member, target))
+                continue
             if member.isdir():
+                if target.is_symlink():
+                    skipped += 1
+                    continue
                 target.mkdir(parents=True, exist_ok=True)
-            elif member.issym():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if target.exists() or target.is_symlink():
-                    target.unlink()
-                os.symlink(member.linkname, target)
-            elif member.islnk():
-                src = _safe_join(dest, member.linkname)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if src and src.exists():
-                    shutil.copy2(src, target)
             elif member.isfile():
+                # Tolak menulis bila ada komponen path yang symlink.
+                parent = target.parent
+                unsafe = False
+                while parent != dest and dest in parent.parents:
+                    if parent.is_symlink():
+                        unsafe = True
+                        break
+                    parent = parent.parent
+                if unsafe or target.is_symlink():
+                    skipped += 1
+                    continue
                 target.parent.mkdir(parents=True, exist_ok=True)
                 src = tf.extractfile(member)
                 if src is None:
@@ -391,9 +418,32 @@ def extract_tar(path: Path, dest: Path) -> Extracted:
                     shutil.copyfileobj(src, fh)
                 os.chmod(target, member.mode & 0o777 or 0o644)
             # device/fifo dsb. sengaja dilewati: tidak layak masuk paket native
+        for member, target in deferred_links:
+            if member.islnk():
+                src = _safe_join(dest, member.linkname)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if src and src.exists() and not src.is_symlink():
+                    if target.exists() or target.is_symlink():
+                        target.unlink()
+                    shutil.copy2(src, target)
+                continue
+            # Symlink hanya boleh menunjuk ke dalam dest.
+            linkname = member.linkname
+            if os.path.isabs(linkname):
+                skipped += 1
+                continue
+            resolved = (target.parent / linkname).resolve()
+            if resolved != dest_resolved and dest_resolved not in resolved.parents:
+                skipped += 1
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists() or target.is_symlink():
+                target.unlink()
+            os.symlink(linkname, target)
     warnings = []
     if skipped:
-        warnings.append(f"{skipped} entri tar dengan path tidak aman dilewati.")
+        warnings.append(f"{skipped} entri tar dengan path/symlink tidak aman "
+                        "dilewati.")
     root = _strip_single_root(dest)
     # Tolak tarball source code dengan pesan jelas, bukan paket kosong.
     names = {p.name for p in root.iterdir()} if root.exists() else set()
@@ -494,21 +544,39 @@ def extract_appimage(path: Path, dest: Path, log=lambda *_: None) -> Extracted:
 
 
 def _squashfs_offset(path: Path):
-    """Cari magic squashfs 'hsqs' di dalam AppImage type-2."""
+    """Cari magic squashfs 'hsqs' di dalam AppImage type-2 (streaming)."""
     try:
+        size = path.stat().st_size
+        candidates = []
+        overlap = b""
+        base = 0
         with open(path, "rb") as fh:
-            data = fh.read()
+            while True:
+                chunk = fh.read(4 * 1024 * 1024)
+                if not chunk:
+                    break
+                data = overlap + chunk
+                start = 0
+                while True:
+                    pos = data.find(b"hsqs", start)
+                    if pos == -1:
+                        break
+                    candidates.append(base - len(overlap) + pos)
+                    start = pos + 1
+                overlap = data[-3:]
+                base += len(chunk)
+            # Magic bisa muncul kebetulan di dalam ELF; ambil kemunculan
+            # terakhir yang masuk akal (bytes_used di offset 40 <= sisa).
+            for pos in reversed(candidates):
+                if pos + 96 <= size:
+                    fh.seek(pos + 40)
+                    raw = fh.read(8)
+                    if len(raw) == 8:
+                        bytes_used = struct.unpack("<Q", raw)[0]
+                        if 0 < bytes_used <= size - pos + 4096:
+                            return pos
     except OSError:
         return None
-    # Magic bisa muncul kebetulan di dalam ELF; ambil kemunculan terakhir yang
-    # masuk akal (superblock squashfs: bytes_used di offset 40 harus <= sisa).
-    pos = data.rfind(b"hsqs")
-    while pos != -1:
-        if pos + 96 <= len(data):
-            bytes_used = struct.unpack("<Q", data[pos + 40:pos + 48])[0]
-            if 0 < bytes_used <= len(data) - pos + 4096:
-                return pos
-        pos = data.rfind(b"hsqs", 0, pos)
     return None
 
 
@@ -709,7 +777,9 @@ def build_staging(extracted: Extracted, meta: PackageMeta, staging: Path,
             _install_icons_from(root, staging, meta)
 
     if wrapper_target:
-        script = "#!/bin/sh\n" + "\n".join(wrapper_env + [f'exec "{wrapper_target}" "$@"']) + "\n"
+        script = ("#!/bin/sh\n" + "\n".join(
+            wrapper_env + [f"exec {shlex.quote(wrapper_target)} \"$@\""])
+            + "\n")
         _write_file(staging / "usr/bin" / name, script, 0o755)
 
     _ensure_desktop(staging, extracted, meta, warnings)
@@ -769,25 +839,25 @@ def _install_icons_from(root: Path, staging: Path, meta: PackageMeta):
 
 def _write_desktop(staging: Path, meta: PackageMeta, source: dict):
     lines = ["[Desktop Entry]", "Type=Application",
-             f"Name={source.get('Name') or meta.display_name}"]
+             f"Name={sanitize_line(source.get('Name') or meta.display_name)}"]
     if source.get("GenericName"):
-        lines.append(f"GenericName={source['GenericName']}")
+        lines.append(f"GenericName={sanitize_line(source['GenericName'])}")
     comment = source.get("Comment") or meta.description
     if comment:
-        lines.append(f"Comment={comment}")
+        lines.append(f"Comment={sanitize_line(comment)}")
     lines.append(f"Exec=/usr/bin/{meta.name} %U")
     icon = source.get("Icon") or meta.name
     # Ikon Flatpak memakai app-id; berkasnya terpasang dengan nama itu juga.
     lines.append(f"Icon={Path(icon).name}")
     lines.append(f"Terminal={'true' if meta.terminal else 'false'}")
-    categories = source.get("Categories") or f"{meta.category};"
+    categories = sanitize_line(source.get("Categories") or f"{meta.category};")
     if not categories.endswith(";"):
         categories += ";"
     lines.append(f"Categories={categories}")
     if source.get("MimeType"):
-        lines.append(f"MimeType={source['MimeType']}")
+        lines.append(f"MimeType={sanitize_line(source['MimeType'])}")
     if source.get("StartupWMClass"):
-        lines.append(f"StartupWMClass={source['StartupWMClass']}")
+        lines.append(f"StartupWMClass={sanitize_line(source['StartupWMClass'])}")
     lines.append("X-Packaged-By=Convert2Native")
     _write_file(staging / f"usr/share/applications/{meta.name}.desktop",
                 "\n".join(lines) + "\n")
@@ -958,16 +1028,17 @@ def build_deb(meta: PackageMeta, staging: Path, entries: list, out: Path) -> Pat
         f"Package: {meta.name}",
         f"Version: {meta.version_for('deb')}-{meta.release}",
         f"Architecture: {meta.arch_for('deb')}",
-        f"Maintainer: {meta.maintainer}",
+        f"Maintainer: {sanitize_line(meta.maintainer)}",
         f"Installed-Size: {installed_kb}",
-        f"Section: {meta.section}",
+        f"Section: {sanitize_line(meta.section)}",
         "Priority: optional",
     ]
     if meta.depends["deb"]:
         control_lines.append("Depends: " + ", ".join(meta.depends["deb"]))
     if meta.homepage:
-        control_lines.append(f"Homepage: {meta.homepage}")
-    desc = (meta.description or meta.display_name).strip().splitlines()
+        control_lines.append(f"Homepage: {sanitize_line(meta.homepage)}")
+    desc = [sanitize_line(d) for d in
+            (meta.description or meta.display_name).strip().splitlines()] or [""]
     control_lines.append(f"Description: {desc[0]}")
     for extra in desc[1:]:
         control_lines.append(f" {extra}" if extra.strip() else " .")
@@ -1014,19 +1085,19 @@ def build_pkg(meta: PackageMeta, staging: Path, entries: list, out: Path) -> Pat
         f"pkgname = {meta.name}",
         f"pkgbase = {meta.name}",
         f"pkgver = {meta.version_for('pkg')}-{meta.release}",
-        f"pkgdesc = {(meta.description or meta.display_name).splitlines()[0]}",
+        f"pkgdesc = {sanitize_line((meta.description or meta.display_name).splitlines()[0])}",
     ]
     if meta.homepage:
-        lines.append(f"url = {meta.homepage}")
+        lines.append(f"url = {sanitize_line(meta.homepage)}")
     lines += [
         f"builddate = {BUILD_EPOCH}",
-        f"packager = {meta.maintainer}",
+        f"packager = {sanitize_line(meta.maintainer)}",
         f"size = {total}",
         f"arch = {meta.arch_for('pkg')}",
-        f"license = {meta.license}",
+        f"license = {sanitize_line(meta.license)}",
     ]
     for dep in meta.depends["pkg"]:
-        lines.append(f"depend = {dep}")
+        lines.append(f"depend = {sanitize_line(dep)}")
     pkginfo = ("\n".join(lines) + "\n").encode()
 
     mtree_lines = ["#mtree", "/set type=file uid=0 gid=0 mode=644"]
@@ -1042,8 +1113,9 @@ def build_pkg(meta: PackageMeta, staging: Path, entries: list, out: Path) -> Pat
                 f"time={e.mtime}.0 sha256digest={e.sha256}")
     mtree = _gzip(("\n".join(mtree_lines) + "\n").encode())
 
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tf:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp_tar = out.with_suffix(".tmp.tar")
+    with tarfile.open(tmp_tar, mode="w", format=tarfile.PAX_FORMAT) as tf:
         for name, data in ((".PKGINFO", pkginfo), (".MTREE", mtree)):
             info = tarfile.TarInfo(name)
             info.size = len(data)
@@ -1069,23 +1141,28 @@ def build_pkg(meta: PackageMeta, staging: Path, entries: list, out: Path) -> Pat
                 info.size = entry.size
                 with open(staging / entry.rel, "rb") as fh:
                     tf.addfile(info, fh)
-    tar_data = buf.getvalue()
-    out.parent.mkdir(parents=True, exist_ok=True)
-    zstd = shutil.which("zstd")
-    if zstd:
-        proc = subprocess.run([zstd, "-q", "-19", "-T0", "-f", "-o", str(out)],
-                              input=tar_data, capture_output=True, timeout=900)
-        if proc.returncode != 0:
-            raise ConvertError(f"zstd gagal: {proc.stderr.decode(errors='replace')[:300]}")
-    else:
-        try:
-            import zstandard  # type: ignore
-        except ImportError:
-            raise ConvertError(
-                "Membuat .pkg.tar.zst butuh perintah `zstd` "
-                "(Debian/Ubuntu: sudo apt install zstd, Fedora: sudo dnf install zstd, "
-                "Arch: sudah bawaan).")
-        out.write_bytes(zstandard.ZstdCompressor(level=19).compress(tar_data))
+    try:
+        zstd = shutil.which("zstd")
+        if zstd:
+            proc = subprocess.run(
+                [zstd, "-q", "-19", "-T0", "-f", "-o", str(out), str(tmp_tar)],
+                capture_output=True, timeout=900)
+            if proc.returncode != 0:
+                raise ConvertError(
+                    f"zstd gagal: {proc.stderr.decode(errors='replace')[:300]}")
+        else:
+            try:
+                import zstandard  # type: ignore
+            except ImportError:
+                raise ConvertError(
+                    "Membuat .pkg.tar.zst butuh perintah `zstd` "
+                    "(Debian/Ubuntu: sudo apt install zstd, Fedora: sudo dnf "
+                    "install zstd, Arch: sudah bawaan).")
+            compressor = zstandard.ZstdCompressor(level=19)
+            with open(tmp_tar, "rb") as src, open(out, "wb") as dst:
+                compressor.copy_stream(src, dst)
+    finally:
+        tmp_tar.unlink(missing_ok=True)
     return out
 
 
@@ -1204,7 +1281,8 @@ def build_rpm(meta: PackageMeta, staging: Path, entries: list, out: Path) -> Pat
         require_flags.append((1 << 24) | 2 | 8)   # RPMLIB | LESS | EQUAL
         require_versions.append(ver)
 
-    summary = (meta.description or meta.display_name).splitlines()[0][:120]
+    summary = sanitize_line(
+        (meta.description or meta.display_name).splitlines()[0])[:120]
     header_entries = [
         (1000, 6, meta.name),
         (1001, 6, version),
@@ -1391,9 +1469,10 @@ def convert(source: Path, formats: list, out_dir: Path, overrides: dict | None =
             out = out_dir / meta.filename_for(fmt)
             log(f"Membangun {out.name} …")
             BUILDERS[fmt](meta, staging, entries, out)
+            warnings.extend(validate_package(out, fmt))
             results.append({"format": fmt, "path": str(out),
                             "size": out.stat().st_size,
-                            "sha256": hashlib.sha256(out.read_bytes()).hexdigest()})
+                            "sha256": sha256_file(out)})
             log(f"Selesai: {out} ({out.stat().st_size / 1024:.0f} KiB)")
         icon = _cache_icon(staging, meta)
         command = f"/usr/bin/{meta.name}" if (staging / "usr/bin" / meta.name).exists() else ""
@@ -1523,6 +1602,13 @@ def register_app(result: dict) -> dict:
     if entry is None:
         entry = {"name": meta["name"], "added_at": now}
         apps.append(entry)
+    elif entry.get("version") != meta["version"] or \
+            entry.get("release") != meta["release"]:
+        archived = archive_previous(entry)
+        if archived:
+            history = entry.setdefault("history", [])
+            if not history or history[-1].get("version") != archived["version"]:
+                history.append(archived)
     entry.update({
         "display_name": meta["display_name"],
         "version": meta["version"],
@@ -1581,6 +1667,154 @@ def distro_family(os_release_text: str | None = None):
     return None
 
 
+
+
+# --------------------------------------------------------------------------- #
+# Doctor, cek pembaruan, validasi paket, riwayat/rollback
+# --------------------------------------------------------------------------- #
+
+DOCTOR_TOOLS = {
+    "zstd": ("membuat .pkg.tar.zst", {"deb": "zstd", "rpm": "zstd",
+                                       "pkg": "zstd"}),
+    "unsquashfs": ("membongkar AppImage tanpa menjalankannya",
+                   {"deb": "squashfs-tools", "rpm": "squashfs-tools",
+                    "pkg": "squashfs-tools"}),
+    "ostree": ("mengonversi bundle .flatpak",
+               {"deb": "ostree", "rpm": "ostree", "pkg": "ostree"}),
+    "flatpak": ("alternatif konversi .flatpak",
+                {"deb": "flatpak", "rpm": "flatpak", "pkg": "flatpak"}),
+    "rsvg-convert": ("merender ikon SVG ke PNG",
+                     {"deb": "librsvg2-bin", "rpm": "librsvg2-tools",
+                      "pkg": "librsvg"}),
+    "zenity": ("dialog pilih berkas GTK",
+               {"deb": "zenity", "rpm": "zenity", "pkg": "zenity"}),
+    "pkexec": ("dialog kata sandi admin grafis",
+               {"deb": "polkitd", "rpm": "polkit", "pkg": "polkit"}),
+}
+
+
+def doctor_report() -> list:
+    family = distro_family()
+    install_prefix = {"deb": "sudo apt install", "rpm": "sudo dnf install",
+                      "pkg": "sudo pacman -S"}.get(family, "pasang paket")
+    report = []
+    for tool, (purpose, packages) in DOCTOR_TOOLS.items():
+        present = bool(shutil.which(tool))
+        report.append({
+            "tool": tool, "purpose": purpose, "present": present,
+            "install": "" if present else
+                       f"{install_prefix} {packages.get(family, tool)}",
+        })
+    return report
+
+
+def check_update(timeout: float = 6.0) -> dict:
+    """Bandingkan APP_VERSION dengan rilis terbaru GitHub."""
+    import urllib.request
+    url = ("https://api.github.com/repos/andrizre/convert2native/"
+           "releases/latest")
+    request = urllib.request.Request(
+        url, headers={"Accept": "application/vnd.github+json",
+                      "User-Agent": f"convert2native/{APP_VERSION}"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:  # jaringan bisa saja tidak ada
+        return {"current": APP_VERSION, "latest": None, "update": False,
+                "error": str(exc), "url": ""}
+    latest = str(data.get("tag_name", "")).lstrip("v")
+
+    def parts(version):
+        return tuple(int(p) if p.isdigit() else 0
+                     for p in re.split(r"[.\-]", version))
+
+    return {"current": APP_VERSION, "latest": latest,
+            "update": bool(latest) and parts(latest) > parts(APP_VERSION),
+            "error": "", "url": data.get("html_url", "")}
+
+
+def validate_package(path: Path, fmt: str) -> list:
+    """Validasi pasca-build bila alat distro tersedia; kembalikan peringatan."""
+    checks = {
+        "deb": [["dpkg-deb", "--info", str(path)]],
+        "rpm": [["rpm", "--checksig", str(path)]],
+        "pkg": [["namcap", str(path)]],
+    }.get(fmt, [])
+    warnings = []
+    for cmd in checks:
+        if not shutil.which(cmd[0]):
+            continue
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True,
+                                  timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip().splitlines()
+            warnings.append(
+                f"Validasi {cmd[0]} untuk {path.name} bermasalah: "
+                f"{detail[0] if detail else 'keluar dengan kode ' + str(proc.returncode)}")
+    return warnings
+
+
+def history_dir(name: str) -> Path:
+    return data_dir() / "history" / name
+
+
+def archive_previous(entry: dict) -> dict | None:
+    """Simpan paket versi lama sebelum entri perpustakaan ditimpa."""
+    packages = entry.get("packages") or {}
+    if not packages:
+        return None
+    label = f"{entry.get('version', '?')}-{entry.get('release', '1')}"
+    dest = history_dir(entry["name"]) / label
+    saved = {}
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+        for fmt, package in packages.items():
+            source = Path(package)
+            if source.is_file():
+                target = dest / source.name
+                if source.resolve() != target.resolve():
+                    shutil.copy2(source, target)
+                saved[fmt] = str(target)
+    except OSError:
+        return None
+    if not saved:
+        return None
+    return {"version": entry.get("version", ""),
+            "release": entry.get("release", "1"),
+            "archived_at": int(time.time()), "packages": saved}
+
+
+def rollback_app(name: str, log=lambda *_: None) -> dict:
+    """Pasang kembali versi terakhir dari riwayat untuk aplikasi ini."""
+    apps = load_registry()
+    entry = next((a for a in apps if a["name"] == name), None)
+    if entry is None:
+        raise ConvertError(f"{name} tidak ada di perpustakaan.")
+    history = entry.get("history") or []
+    if not history:
+        raise ConvertError(
+            f"Belum ada riwayat versi lama untuk {entry['display_name']}.")
+    previous = history[-1]
+    family = distro_family()
+    package = (previous.get("packages") or {}).get(family or "")
+    if not package or not Path(package).is_file():
+        raise ConvertError(
+            "Paket versi lama untuk distro ini tidak ditemukan di riwayat.")
+    current_archive = archive_previous(entry)
+    restored = dict(entry)
+    restored["version"] = previous.get("version", entry["version"])
+    restored["release"] = previous.get("release", "1")
+    restored["packages"] = previous["packages"]
+    restored["history"] = history[:-1] + (
+        [current_archive] if current_archive else [])
+    restored["updated_at"] = int(time.time())
+    install_app(restored, log=log)
+    apps[apps.index(entry)] = restored
+    save_registry(apps)
+    return restored
 
 # --------------------------------------------------------------------------- #
 # Informasi perangkat & OS + pengaturan otomatis
@@ -1870,7 +2104,13 @@ def uninstall_app(entry: dict, log=lambda *_: None):
 
 def launch_app(entry: dict):
     command = entry.get("command") or f"/usr/bin/{entry['name']}"
-    exe = command.split()[0]
+    if Path(command).exists():
+        exe = command
+    else:
+        try:
+            exe = shlex.split(command)[0]
+        except (ValueError, IndexError):
+            exe = command.split()[0] if command.split() else command
     if not Path(exe).exists() and not shutil.which(exe):
         raise ConvertError(
             f"Perintah {exe} tidak ditemukan — aplikasinya belum terpasang "
@@ -2025,6 +2265,13 @@ def main(argv=None) -> int:
     p_info.add_argument("--json", action="store_true", help="Keluaran JSON")
     sub.add_parser("setup",
                    help="Setup pengaturan convert otomatis dari perangkat & OS")
+    sub.add_parser("doctor",
+                   help="Cek kesiapan alat eksternal + perintah pasangnya")
+    sub.add_parser("update-check",
+                   help="Cek pembaruan convert2native di GitHub")
+    p_rollback = sub.add_parser(
+        "rollback", help="Pasang kembali versi lama dari riwayat")
+    p_rollback.add_argument("name", help="Nama paket aplikasi")
     sub.add_parser("install-command",
                    help="Tampilkan satu perintah untuk memasang convert2native")
     sub.add_parser("gui", help="Buka antarmuka grafis (default bila ada display)")
@@ -2038,6 +2285,40 @@ def main(argv=None) -> int:
         return run_gui()
 
     try:
+        if args.command == "doctor":
+            info = device_info()
+            print(f"Doctor convert2native {APP_VERSION} — {info['os_name']}")
+            missing = 0
+            for item in doctor_report():
+                mark = "✓" if item["present"] else "✗"
+                line = f"  {mark} {item['tool']:<14} {item['purpose']}"
+                if not item["present"]:
+                    missing += 1
+                    line += f"\n      pasang: {item['install']}"
+                print(line)
+            print("Semua alat siap." if not missing else
+                  f"{missing} alat belum terpasang (lihat perintah di atas).")
+            return 0
+        if args.command == "update-check":
+            result = check_update()
+            if result["error"]:
+                print(f"Tidak bisa memeriksa pembaruan: {result['error']}",
+                      file=sys.stderr)
+                return 1
+            if result["update"]:
+                print(f"Pembaruan tersedia: {result['current']} → "
+                      f"{result['latest']}\n{result['url']}\n"
+                      f"Pasang: {self_install_command()}")
+            else:
+                print(f"convert2native {result['current']} — rilis terbaru "
+                      f"di GitHub: {result['latest']}. Tidak ada pembaruan.")
+            return 0
+        if args.command == "rollback":
+            restored = rollback_app(
+                args.name, log=lambda m: print(m, file=sys.stderr))
+            print(f"{restored['display_name']} dikembalikan ke versi "
+                  f"{restored['version']}-{restored['release']}.")
+            return 0
         if args.command in ("info", "setup", "install-command"):
             if args.command == "install-command":
                 print(self_install_command())
@@ -2182,7 +2463,13 @@ def run_gui() -> int:
     RED = "#c93a4b"
     RED_HOVER = "#b03040"
 
-    root = tk.Tk()
+    try:
+        from tkinterdnd2 import TkinterDnD
+        root = TkinterDnD.Tk()
+        dnd_available = True
+    except Exception:
+        root = tk.Tk()
+        dnd_available = False
     root.title("convert2native — pengelola aplikasi native")
     root.geometry(os.environ.get("CONVERT2NATIVE_GEOMETRY", "1280x780"))
     root.minsize(940, 620)
@@ -2214,7 +2501,7 @@ def run_gui() -> int:
     state = {"filter": os.environ.get("CONVERT2NATIVE_FILTER", "all"),
              "apps": [], "system_apps": [], "selected": None,
              "busy": False, "images": [], "columns": 0, "compact": False,
-             "card_canvases": []}
+             "card_canvases": [], "view": "grid", "sort": "name"}
     search_var = tk.StringVar()
     status_var = tk.StringVar(value="0 aplikasi di perpustakaan")
 
@@ -2451,7 +2738,7 @@ def run_gui() -> int:
         ("appimage", "cube", "AppImage", "#b8c7de"),
         ("flatpak", "leaf", "Flatpak", GREEN),
         ("tar", "doc", "Tarball", "#b8c7de"),
-        ("system", "gear", "Terpasang di Sistem", "#b8c7de"),
+        ("system", "gear", "Aplikasi Sistem", "#b8c7de"),
         ("device", "cpu", "Perangkat & OS", "#7db4ff"),
     ]
 
@@ -2626,6 +2913,37 @@ def run_gui() -> int:
     content = tk.Frame(main, bg=BG)
     content.pack(fill="both", expand=True, padx=22)
 
+    toolbar = tk.Frame(content, bg=BG)
+    toolbar.pack(fill="x", pady=(0, 8))
+    view_var = tk.StringVar(value="Tampilan: Grid")
+    sort_var = tk.StringVar(value="Sortir: Nama A–Z")
+
+    def toolbar_button(textvariable, command):
+        btn = tk.Button(toolbar, textvariable=textvariable, command=command,
+                        bg=PANEL, fg=TEXT, activebackground=CARD_HOVER,
+                        activeforeground=TEXT, font=("Sans", 10), bd=0,
+                        highlightbackground=BORDER, highlightthickness=1,
+                        padx=14, pady=6, cursor="hand2")
+        btn.pack(side="left", padx=(0, 8))
+        return btn
+
+    def toggle_view():
+        state["view"] = "list" if state["view"] == "grid" else "grid"
+        view_var.set("Tampilan: Daftar" if state["view"] == "list"
+                     else "Tampilan: Grid")
+        render()
+
+    def cycle_sort():
+        order = [("name", "Sortir: Nama A–Z"), ("newest", "Sortir: Terbaru"),
+                 ("size", "Sortir: Ukuran")]
+        index = [k for k, _ in order].index(state["sort"])
+        state["sort"], label = order[(index + 1) % len(order)]
+        sort_var.set(label)
+        render()
+
+    toolbar_button(view_var, toggle_view)
+    toolbar_button(sort_var, cycle_sort)
+
     canvas = tk.Canvas(content, bg=BG, highlightthickness=0)
     scrollbar = tk.Scrollbar(content, orient="vertical", command=canvas.yview,
                              bg=PANEL, troughcolor=BG, activebackground=BORDER,
@@ -2729,7 +3047,13 @@ def run_gui() -> int:
                     and query not in app["name"].lower():
                 continue
             out.append(app)
-        out.sort(key=lambda a: a["display_name"].lower())
+        if state["sort"] == "newest":
+            out.sort(key=lambda a: -(a.get("updated_at")
+                                     or a.get("added_at") or 0))
+        elif state["sort"] == "size":
+            out.sort(key=lambda a: -(a.get("installed_size") or 0))
+        else:
+            out.sort(key=lambda a: a["display_name"].lower())
         return out
 
     def update_status_context(shown=None):
@@ -2839,6 +3163,29 @@ def run_gui() -> int:
         make_button(buttons, "Setup Ulang Otomatis", reapply_auto,
                     width=240, height=42, icon="refresh").pack(side="left")
 
+        def do_update_check():
+            set_status("Memeriksa pembaruan di GitHub…")
+
+            def work():
+                result = check_update()
+                if result["error"]:
+                    message = f"Gagal memeriksa pembaruan: {result['error']}"
+                elif result["update"]:
+                    message = (f"Pembaruan tersedia: {result['current']} → "
+                               f"{result['latest']} — pasang dengan perintah "
+                               "install di atas.")
+                else:
+                    message = (f"convert2native {result['current']} — rilis "
+                               f"terbaru {result['latest']}, tidak ada "
+                               "pembaruan.")
+                root.after(0, lambda: set_status(message))
+
+            threading.Thread(target=work, daemon=True).start()
+
+        make_button(buttons, "Cek Pembaruan", do_update_check,
+                    width=200, height=42, icon="download").pack(
+                        side="left", padx=(10, 0))
+
     def render():
         titles = {k: label for k, _i, label, _c in nav_items}
         title_var.set(titles.get(state["filter"], "Aplikasi"))
@@ -2877,6 +3224,54 @@ def run_gui() -> int:
                             lambda: open_add_dialog(), bg=ACCENT, fg="white",
                             width=210, height=46, bold=True,
                             outline=ACCENT).pack(pady=20)
+            render_detail()
+            return
+        if state["view"] == "list":
+            for app in apps:
+                selected = state["selected"] is app
+                row_frame = tk.Frame(
+                    grid_frame, bg=CARD_HOVER if selected else CARD,
+                    highlightbackground=ACCENT if selected else BORDER,
+                    highlightthickness=1, cursor="hand2")
+                row_frame.pack(fill="x", padx=6, pady=3)
+                icon_canvas = tk.Canvas(row_frame, width=44, height=44,
+                                        bg=row_frame["bg"],
+                                        highlightthickness=0)
+                icon_canvas.pack(side="left", padx=8, pady=4)
+                image = load_icon_image(app, 40)
+                if image is not None:
+                    icon_canvas.create_image(22, 22, image=image)
+                else:
+                    draw_avatar(icon_canvas, 22, 22, 20, app)
+                name_label = tk.Label(
+                    row_frame, text=app["display_name"], bg=row_frame["bg"],
+                    fg=TEXT, font=("Sans", 12, "bold"), anchor="w")
+                name_label.pack(side="left", padx=(2, 10))
+                version = app.get("version") or ""
+                kind = KIND_LABEL.get(app.get("kind"), "")
+                meta_label = tk.Label(
+                    row_frame, text=f"{version} · {kind}".strip(" ·"),
+                    bg=row_frame["bg"], fg=MUTED, font=("Sans", 10))
+                meta_label.pack(side="left")
+                if app.get("kind") == "system":
+                    status_text, status_color = "Sistem", "#7db4ff"
+                elif app.get("installed"):
+                    status_text = ("Terpasang " +
+                                   (app.get("installed_version") or "")).strip()
+                    status_color = GREEN
+                else:
+                    status_text, status_color = "Belum terpasang", AMBER
+                status_label = tk.Label(
+                    row_frame, text=status_text, bg=row_frame["bg"],
+                    fg=status_color, font=("Sans", 10, "bold"))
+                status_label.pack(side="right", padx=14)
+                for widget in (row_frame, icon_canvas, name_label, meta_label,
+                               status_label):
+                    widget.bind("<Button-1>",
+                                lambda e, target=app: select_app(target))
+                    widget.bind("<Double-Button-1>",
+                                lambda e, target=app: do_launch(target)
+                                if target.get("installed") else None)
             render_detail()
             return
         columns = state["columns"] or 3
@@ -3035,7 +3430,25 @@ def run_gui() -> int:
         detail_canvas.bind("<Button-5>",
                            lambda e: detail_canvas.yview_scroll(1, "units"))
 
-        hero = tk.Canvas(inner, width=284, height=158, bg=PANEL,
+        title_font = tkfont.Font(family="Sans", size=18, weight="bold")
+        display_name = app["display_name"]
+        title_lines = [display_name]
+        if title_font.measure(display_name) > 262:
+            words = display_name.split()
+            if len(words) > 1:
+                first = ""
+                for word in words:
+                    if title_font.measure((first + " " + word).strip()) <= 262:
+                        first = (first + " " + word).strip()
+                    else:
+                        break
+                rest = display_name[len(first):].strip()
+                title_lines = [first, fit_text(rest, ("Sans", 18, "bold"), 262)]
+            else:
+                half = len(display_name) // 2
+                title_lines = [display_name[:half], display_name[half:]]
+        hero_height = 158 + (40 if len(title_lines) > 1 else 0)
+        hero = tk.Canvas(inner, width=284, height=hero_height, bg=PANEL,
                          highlightthickness=0)
         hero.pack(fill="x")
         hero.create_oval(110, -130, 420, 130, fill="#1b2c52", outline="")
@@ -3045,10 +3458,10 @@ def run_gui() -> int:
             hero.create_image(142, 64, image=image)
         else:
             draw_avatar(hero, 142, 64, 46, app)
-        hero.create_text(142, 130,
-                         text=fit_text(app["display_name"],
-                                       ("Sans", 18, "bold"), 262),
-                         fill=TEXT, font=("Sans", 18, "bold"))
+        hero.create_text(142, 112 + 14 * len(title_lines),
+                         text="\n".join(title_lines),
+                         fill=TEXT, font=("Sans", 18, "bold"),
+                         justify="center")
         # tombol tutup panel
         hero.create_oval(250, 10, 276, 36, fill=PANEL, outline=BORDER)
         hero.create_text(263, 23, text="×", fill=MUTED,
@@ -3057,7 +3470,8 @@ def run_gui() -> int:
                   if e.x > 244 and e.y < 42 else None)
         version = app.get("version") or ""
         kind = KIND_LABEL.get(app.get("kind"), "")
-        hero.create_text(142, 150, text=f"{version} · {kind}".strip(" ·"),
+        hero.create_text(142, hero_height - 8,
+                         text=f"{version} · {kind}".strip(" ·"),
                          fill=MUTED, font=("Sans", 11))
 
         if app.get("description"):
@@ -3078,7 +3492,7 @@ def run_gui() -> int:
                               "Aplikasi sistem — dicopot lewat package manager distro"))
         else:
             if app.get("installed"):
-                info_rows.append(("✓", GREEN,
+                info_rows.append(("check", GREEN,
                                   f"Status: terpasang "
                                   f"({app.get('installed_version') or app.get('version')})"))
             else:
@@ -3344,7 +3758,7 @@ def run_gui() -> int:
             _save_gui_config(config)
         return path or ""
 
-    def open_add_dialog(update_of=None):
+    def open_add_dialog(update_of=None, source_path=None):
         dialog = tk.Toplevel(root)
         dialog.title("Perbarui aplikasi" if update_of else "Tambah aplikasi")
         height = min(740, root.winfo_screenheight() - 90)
@@ -3406,6 +3820,7 @@ def run_gui() -> int:
         label(body, "Berkas sumber", row)
         entry(body, "source", row, span=2)
 
+        inspect_state = {}
         log_box = tk.Text(body, height=6, bg=PANEL, fg=TEXT,
                           insertbackground=TEXT, relief="flat",
                           font=("Monospace", 10), wrap="word")
@@ -3451,6 +3866,9 @@ def run_gui() -> int:
                             if meta.get(key) and not (update_of and key == "name"):
                                 vars_[key].set(str(meta[key]))
                         terminal_var.set(bool(meta.get("terminal")))
+                        inspect_state["sample_files"] = info.get(
+                            "sample_files", [])
+                        inspect_state["files"] = info.get("files", 0)
                         for fmt in ("deb", "rpm", "pkg"):
                             vars_[f"depends_{fmt}"].set(
                                 ", ".join(info["detected_depends"].get(fmt, [])))
@@ -3614,10 +4032,18 @@ def run_gui() -> int:
             if not vars_["source"].get().strip():
                 preview_var.set("Pratinjau hasil muncul setelah berkas dipilih.")
             elif chosen:
-                preview_var.set(
-                    "Akan dibuat: " + ", ".join(chosen) +
-                    f"\nDi folder {vars_['out'].get()} · terpasang sebagai "
-                    f"/usr/bin/{name} (payload di /opt/{name} bila tarball longgar)")
+                text = ("Akan dibuat: " + ", ".join(chosen) +
+                        f"\nDi folder {vars_['out'].get()} · terpasang sebagai "
+                        f"/usr/bin/{name} (payload di /opt/{name} bila tarball "
+                        "longgar)")
+                sample = inspect_state.get("sample_files") or []
+                if sample:
+                    shown = ", ".join("/" + s for s in sample[:5])
+                    extra = (f" (+{inspect_state.get('files', len(sample)) - 5} "
+                             "berkas lain)" if inspect_state.get("files", 0) > 5
+                             else "")
+                    text += f"\nIsi paket: {shown}{extra}"
+                preview_var.set(text)
             else:
                 preview_var.set("Pilih minimal satu format hasil.")
 
@@ -3698,6 +4124,9 @@ def run_gui() -> int:
         update_preview()
         dialog.grab_set()
         pick_btn.focus_set()
+        if source_path:
+            vars_["source"].set(str(source_path))
+            dialog.after(150, inspect_async)
 
     def show_success(entry_app, packages, installed):
         dialog = tk.Toplevel(root)
@@ -3768,6 +4197,19 @@ def run_gui() -> int:
         draw_nav(key)
     render()
     refresh()
+    if dnd_available:
+        try:
+            from tkinterdnd2 import DND_FILES
+
+            def on_drop(event):
+                paths = root.tk.splitlist(event.data)
+                if paths:
+                    open_add_dialog(source_path=paths[0])
+
+            root.drop_target_register(DND_FILES)
+            root.dnd_bind("<<Drop>>", on_drop)
+        except Exception:
+            pass
     if os.environ.get("CONVERT2NATIVE_OPEN_ADD"):
         root.after(600, open_add_dialog)
     root.mainloop()

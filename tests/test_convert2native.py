@@ -3,6 +3,7 @@
 import gzip
 import io
 import os
+import shutil
 import struct
 import sys
 import tarfile
@@ -72,6 +73,7 @@ class TestInfer(unittest.TestCase):
         self.assertEqual(meta["Application.command"], "halo")
 
 
+@unittest.skipUnless(shutil.which("zstd"), "butuh perintah zstd")
 class TestConvertTar(unittest.TestCase):
     def test_all_formats(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -151,6 +153,7 @@ class TestConvertTar(unittest.TestCase):
                 self.assertIn("./conffiles", tf.getnames())
 
 
+@unittest.skipUnless(shutil.which("zstd"), "butuh perintah zstd")
 class TestAppImage(unittest.TestCase):
     def test_mock_appimage_extract(self):
         """AppImage tiruan yang menjawab --appimage-extract seperti aslinya."""
@@ -192,6 +195,7 @@ class TestFlatpakMissingTool(unittest.TestCase):
             self.assertIn("ostree", str(ctx.exception))
 
 
+@unittest.skipUnless(shutil.which("zstd"), "butuh perintah zstd")
 class TestManager(unittest.TestCase):
     def test_distro_family(self):
         self.assertEqual(pn.distro_family('ID=ubuntu\nID_LIKE=debian\n'), "deb")
@@ -256,6 +260,43 @@ class TestDeviceSetup(unittest.TestCase):
             settings["install_after"] = True
             pn.save_settings(settings)
             self.assertTrue(pn.load_settings()["install_after"])
+
+
+class TestSecurity(unittest.TestCase):
+    def test_symlink_traversal_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            outside = base / "outside"
+            outside.mkdir()
+            evil = base / "evil.tar.gz"
+            with tarfile.open(evil, "w:gz") as tf:
+                link = tarfile.TarInfo("app/link")
+                link.type = tarfile.SYMTYPE
+                link.linkname = str(outside)
+                tf.addfile(link)
+                data = b"pwned"
+                info = tarfile.TarInfo("app/link/pwned.txt")
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+                exe = tarfile.TarInfo("app/run")
+                exe.size = 3
+                exe.mode = 0o755
+                tf.addfile(exe, io.BytesIO(b"#!/bin/sh\n"[:3]))
+            extracted = pn.extract_tar(evil, base / "dest")
+            self.assertFalse((outside / "pwned.txt").exists())
+            self.assertTrue(extracted.warnings)
+
+    def test_sanitize_line(self):
+        self.assertEqual(pn.sanitize_line("Nama\nExec=jahat"), "Nama Exec=jahat")
+        self.assertEqual(pn.sanitize_line("a\r\nb"), "a b")
+
+    def test_doctor_report(self):
+        report = pn.doctor_report()
+        self.assertTrue(report)
+        for item in report:
+            self.assertIn("tool", item)
+            if not item["present"]:
+                self.assertTrue(item["install"])
 
 
 if __name__ == "__main__":

@@ -7,15 +7,18 @@
 # (.deb/.rpm/.pkg.tar.zst), memverifikasi SHA256-nya, lalu memasangnya
 # dengan package manager distro. Opsi:
 #   --dry-run          tampilkan rencana tanpa mengunduh/memasang
-#   --version v2.3.0   pasang versi tertentu (default: rilis terbaru)
+#   --version v2.4.0   pasang versi tertentu (default: rilis terbaru)
+#   --skip-verify      lewati verifikasi SHA256 (tidak disarankan)
 set -eu
 
 REPO="andrizre/convert2native"
 RELEASE_VERSION="${CONVERT2NATIVE_VERSION:-}"
 DRY_RUN=0
+SKIP_VERIFY=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --dry-run) DRY_RUN=1 ;;
+        --skip-verify) SKIP_VERIFY=1 ;;
         --version) RELEASE_VERSION="${2:-}"; shift ;;
         --version=*) RELEASE_VERSION="${1#--version=}" ;;
         *) echo "Opsi tidak dikenal: $1" >&2; exit 2 ;;
@@ -91,18 +94,32 @@ fi
 
 download "$ASSET_URL" "$TMPDIR_WORK/$ASSET_NAME"
 
-# --- verifikasi SHA256 bila tersedia ---
-if [ -n "$SUMS_URL" ] && command -v sha256sum >/dev/null 2>&1; then
+# --- verifikasi SHA256 (fail-closed) ---
+if [ "$SKIP_VERIFY" = "1" ]; then
+    echo "SHA256    : dilewati atas permintaan --skip-verify"
+else
+    if [ -z "$SUMS_URL" ]; then
+        echo "SHA256SUMS tidak ditemukan pada rilis — berhenti." >&2
+        echo "Pakai --skip-verify bila tetap ingin memasang tanpa verifikasi." >&2
+        exit 1
+    fi
+    if ! command -v sha256sum >/dev/null 2>&1; then
+        echo "Perintah sha256sum tidak tersedia — berhenti." >&2
+        echo "Pakai --skip-verify bila tetap ingin memasang tanpa verifikasi." >&2
+        exit 1
+    fi
     download "$SUMS_URL" "$TMPDIR_WORK/SHA256SUMS"
     EXPECTED="$(grep " $ASSET_NAME\$" "$TMPDIR_WORK/SHA256SUMS" | awk '{print $1}')"
-    if [ -n "$EXPECTED" ]; then
-        ACTUAL="$(sha256sum "$TMPDIR_WORK/$ASSET_NAME" | awk '{print $1}')"
-        if [ "$EXPECTED" != "$ACTUAL" ]; then
-            echo "SHA256 tidak cocok untuk $ASSET_NAME — berhenti." >&2
-            exit 1
-        fi
-        echo "SHA256    : cocok"
+    if [ -z "$EXPECTED" ]; then
+        echo "Checksum $ASSET_NAME tidak ada di SHA256SUMS — berhenti." >&2
+        exit 1
     fi
+    ACTUAL="$(sha256sum "$TMPDIR_WORK/$ASSET_NAME" | awk '{print $1}')"
+    if [ "$EXPECTED" != "$ACTUAL" ]; then
+        echo "SHA256 tidak cocok untuk $ASSET_NAME — berhenti." >&2
+        exit 1
+    fi
+    echo "SHA256    : cocok"
 fi
 
 # --- pasang ---

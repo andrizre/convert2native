@@ -1,5 +1,46 @@
 # Changelog
 
+## 2.4.0 — 2026-12-31
+
+Perbaikan dari audit keamanan & fitur v2.3.0
+(`docs/audit-keamanan-v2.3.0.md`).
+
+**Keamanan**
+- Ekstraksi tar anti *symlink traversal*: symlink/hardlink dibuat paling
+  akhir, symlink yang menunjuk keluar folder tujuan ditolak, dan penulisan
+  berkas yang menembus symlink dilewati.
+- Wrapper `/usr/bin/<nama>` memakai `shlex.quote`.
+- Semua field metadata satu baris (`.desktop`, `control`, `.PKGINFO`,
+  ringkasan RPM) dibersihkan dari CR/LF lewat `sanitize_line()`.
+- `install.sh` *fail-closed*: instalasi berhenti bila SHA256 tidak bisa
+  diverifikasi; `--skip-verify` untuk melewatinya secara eksplisit.
+- Berkas besar dibaca *streaming*: pencarian offset squashfs AppImage,
+  payload `.pkg.tar.zst` lewat berkas sementara, SHA256 hasil konversi.
+- `launch_app` memakai `shlex.split`; tes yang butuh `zstd` di-skip bila
+  alatnya tidak ada.
+
+**Fitur**
+- `convert2native doctor` — kesiapan alat eksternal + perintah pasang
+  sesuai distro.
+- Cek pembaruan: `convert2native update-check` dan tombol **Cek
+  Pembaruan** di halaman Perangkat & OS.
+- Pratinjau isi paket di dialog Tambah (daftar berkas yang akan dipasang).
+- Riwayat versi lama tersimpan otomatis saat memperbarui;
+  `convert2native rollback <nama>` memasang kembali versi sebelumnya.
+- Validasi pasca-build bila tersedia (`dpkg-deb --info`, `rpm --checksig`,
+  `namcap`) — masalahnya tampil sebagai peringatan.
+
+**UI/UX**
+- Judul panel detail membungkus maksimal 2 baris (nama panjang terbaca utuh).
+- Label sidebar "Terpasang di Sistem" → **Aplikasi Sistem**.
+- Ikon status panel detail konsisten.
+- Toggle **Grid/Daftar** dan sortir (Nama A–Z, Terbaru, Ukuran).
+- Drag & drop berkas sumber bila `tkinterdnd2` terpasang (opsional).
+- Screenshot README diperbarui (menu Perangkat & OS terlihat).
+
+Belum dikerjakan: pemecahan file monolitik, tema terang, CI GitHub Actions
+(token saat ini tanpa scope `workflow`).
+
 ## 2.3.0 — 2026-12-31
 
 - **Halaman Perangkat & OS** di sidebar (juga lewat klik pill distro):

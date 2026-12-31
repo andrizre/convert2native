@@ -31,13 +31,13 @@ Atau unduh paketnya manual dari
 
 ```bash
 # Debian/Ubuntu
-sudo apt install ./convert2native_2.3.0-1_all.deb
+sudo apt install ./convert2native_2.4.0-1_all.deb
 
 # Fedora/RHEL
-sudo dnf install ./convert2native-2.3.0-1.noarch.rpm
+sudo dnf install ./convert2native-2.4.0-1.noarch.rpm
 
 # Arch
-sudo pacman -U convert2native-2.3.0-1-any.pkg.tar.zst
+sudo pacman -U convert2native-2.4.0-1-any.pkg.tar.zst
 ```
 
 Copot: `sudo apt remove convert2native` / `sudo dnf remove convert2native` /
@@ -64,6 +64,9 @@ convert2native info             # informasi perangkat & OS + pengaturan
 convert2native info --json      # keluaran JSON
 convert2native setup            # setup ulang pengaturan otomatis
 convert2native install-command  # tampilkan perintah install satu baris
+convert2native doctor           # cek alat eksternal + perintah pasangnya
+convert2native update-check     # cek pembaruan di GitHub
+convert2native rollback <nama>  # pasang kembali versi lama dari riwayat
 ```
 
 ## Cara pakai
@@ -73,7 +76,7 @@ convert2native install-command  # tampilkan perintah install satu baris
 Jalankan `convert2native` dari menu aplikasi atau terminal. Tampilannya
 perpustakaan aplikasi berbentuk grid kartu berikon dengan sidebar saringan
 (Semua / Terpasang / Belum Terpasang / AppImage / Flatpak / Tarball /
-Terpasang di Sistem) dan pencarian.
+Aplikasi Sistem) dan pencarian.
 
 Klik **+ Tambah Aplikasi**, pilih berkas sumber — metadata (nama, versi,
 arsitektur, dependensi) terisi otomatis dari isi berkasnya — periksa/ubah
@@ -83,7 +86,7 @@ dikelola dari kartu/detailnya: **Jalankan**, **Pasang/Perbarui**, **Copot dari
 Sistem**, **Perbarui dari Berkas Baru**, **Buka Folder Paket**, dan **Hapus
 dari Perpustakaan**. Status terpasang dibaca langsung dari package manager
 distro (dpkg/rpm/pacman), jadi selalu sesuai keadaan sistem. Aplikasi GUI
-yang sudah terpasang di sistem juga ditampilkan (menu *Terpasang di Sistem*)
+yang sudah terpasang di sistem juga ditampilkan (menu *Aplikasi Sistem*)
 dan bisa dijalankan dari sini; mencopotnya tetap lewat package manager distro.
 
 Data perpustakaan tersimpan di `~/.local/share/convert2native/registry.json`
