@@ -4,13 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org)
 
-> **English:** Convert2Native is a Gear Lever-style app manager that turns
-> **`.tar.gz`**, **`.AppImage`**, and **`.flatpak`** files into native
-> **`.deb`**, **`.rpm`**, and **`.pkg.tar.zst`** packages, then manages them
-> from one library (install, run, remove, update, roll back). Pure Python,
-> no third-party dependencies, English/Indonesian interface, Navy/Dark Grey
-> themes, one-click self-update. Install with the one-liner below or grab a
-> package from [Releases](https://github.com/andrizre/convert2native/releases).
+**Bahasa Indonesia** · [English](README.en.md)
 
 Aplikasi Linux pengelola aplikasi ala Gear Lever — tapi untuk tiga sumber
 sekaligus: **`.tar.gz`**, **`.AppImage`**, dan **`.flatpak`** diubah menjadi
