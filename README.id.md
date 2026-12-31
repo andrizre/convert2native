@@ -25,30 +25,26 @@ punya Python 3.10+ — tidak perlu `dpkg-deb`, `rpmbuild`, atau `makepkg`.
 
 ![English + Dark Grey](convert2native-dark-grey.png)
 
-## Kenapa Convert2Native dibutuhkan?
+## Kenapa Convert2Native dibuat?
 
-Banyak aplikasi Linux beredar di luar repositori distro: `.tar.gz` dari
-situs proyek, `.AppImage` dari GitHub Releases, atau bundle `.flatpak`.
-Dipakai apa adanya, semuanya punya gesekan:
+> **Satu kalimat:** aplikasi yang kamu unduh sebagai `.tar.gz`, `.AppImage`,
+> atau `.flatpak` hidup di luar sistemmu — Convert2Native mengubahnya jadi
+> **paket native** supaya distromu memasang, memperbarui, dan mencopotnya
+> seperti aplikasi lain.
 
-- **`.tar.gz`** — kamu ekstrak di suatu folder, menjalankan binary lewat
-  path, tanpa entri menu, tanpa ikon, tanpa copot bersih, tanpa cek
-  dependensi. Folder dihapus pun sisa-sisanya tertinggal.
-- **`.AppImage`** — satu berkas yang harus di-chmod +x dan kamu lacak
-  sendiri. Tanpa integrasi menu, tanpa catatan package manager, pembaruan
-  berarti tukar berkas manual. (Gear Lever menyelesaikan ini — tapi hanya
-  untuk AppImage.)
-- **`.flatpak`** — butuh runtime dan sandbox Flatpak; di sistem tanpa
-  Flatpak, atau bila aplikasinya ingin jadi paket sistem biasa, bundle-nya
-  saja tidak bisa dipasang.
+| | `.tar.gz` apa adanya | `.AppImage` apa adanya | bundle `.flatpak` | **Paket native** |
+|---|---|---|---|---|
+| Entri menu + ikon | ✗ manual | ✗ manual | butuh Flatpak | ✓ otomatis |
+| Copot bersih | ✗ berkas sisa | hapus berkas, sisa tertinggal | butuh Flatpak | ✓ package manager menghapus semua |
+| Dependensi | ✗ tidak dicek, gagal saat jalan | terbundel, duplikat tiap aplikasi | unduh runtime + sandbox | ✓ terdeklarasi, pustaka sistem bersama |
+| Pembaruan | ekstrak ulang manual | tukar berkas manual | hanya Flatpak | ✓ tercatat, rollback ke versi lama |
+| Jalan tanpa runtime tambahan | ✓ | ✓ | ✗ | ✓ |
 
-Convert2Native mengubah ketiganya menjadi **paket native** (`.deb`, `.rpm`,
-`.pkg.tar.zst`) supaya package manager distromu yang memilikinya: entri
-menu dan ikon terpasang, dependensi terdeklarasi, pasang/perbarui/copot
-tercatat seperti paket lain, copot bersih tanpa sisa. Satu perpustakaan
-mengelola semua aplikasi hasil konversi — status terpasang dibaca langsung
-dari dpkg/rpm/pacman, perbarui satu klik dari berkas baru, rollback ke
-versi sebelumnya.
+Native menang karena **package manager yang memiliki aplikasinya**: ia tahu
+setiap berkas, setiap dependensi, setiap versi — jadi tidak ada yang
+tertinggal, tidak ada yang diam-diam rusak, dan satu perpustakaan (aplikasi
+ini) mengelola semua hasil konversimu: pasang, jalankan, perbarui dari
+berkas baru, rollback, copot.
 
 ## Cara kerja
 

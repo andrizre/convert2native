@@ -27,26 +27,23 @@ distro with Python 3.10+ — no `dpkg-deb`, `rpmbuild`, or `makepkg` needed.
 
 ## Why Convert2Native?
 
-Linux software often ships outside your distro's repositories: a `.tar.gz`
-from a project website, an `.AppImage` from GitHub Releases, or a
-`.flatpak` bundle. Used as-is, each has friction:
+> **In one sentence:** apps you download as `.tar.gz`, `.AppImage`, or
+> `.flatpak` live outside your system — Convert2Native turns them into
+> **native packages** so your distro installs, updates, and removes them
+> like any other app.
 
-- **`.tar.gz`** — you extract it somewhere, run the binary by path, get no
-  menu entry, no icon, no clean uninstall, and no dependency check. Delete
-  the folder and leftovers stay behind.
-- **`.AppImage`** — a single file you must chmod +x and keep track of. No
-  menu integration by itself, no package-manager record, updates are manual
-  file swaps. (Gear Lever solves this — but only for AppImages.)
-- **`.flatpak`** — needs the Flatpak runtime and sandbox; on systems
-  without Flatpak, or where you want the app as a regular system package,
-  the bundle alone does not install.
+| | `.tar.gz` as-is | `.AppImage` as-is | `.flatpak` bundle | **Native package** |
+|---|---|---|---|---|
+| Menu entry + icon | ✗ manual | ✗ manual | needs Flatpak | ✓ automatic |
+| Clean uninstall | ✗ leftover files | delete file, leftovers stay | needs Flatpak | ✓ package manager removes all |
+| Dependencies | ✗ unchecked, fails at launch | bundled, duplicated per app | runtime download + sandbox | ✓ declared, shared system libraries |
+| Updates | re-extract manually | swap file manually | Flatpak only | ✓ tracked, rollback to previous version |
+| Works without extra runtime | ✓ | ✓ | ✗ | ✓ |
 
-Convert2Native turns all three into **native packages** (`.deb`, `.rpm`,
-`.pkg.tar.zst`) so your distro package manager owns them: menu entry and
-icon installed, dependencies declared, install/update/remove tracked like
-any other package, clean uninstall with no leftovers. One library manages
-every converted app — installed status read live from dpkg/rpm/pacman,
-one-click update from a newer file, rollback to the previous version.
+Native wins because the **package manager owns the app**: it knows every
+file, every dependency, and every version — so nothing is left behind,
+nothing silently breaks, and one library (this app) manages everything you
+converted: install, run, update from a new file, roll back, remove.
 
 ## How it works
 
