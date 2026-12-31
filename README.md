@@ -102,6 +102,18 @@ payload three ways, translating the metadata and dependency names for each
 family, so every distro's package manager can install, track, update, and
 cleanly remove it.
 
+### Native-to-native conversion
+
+Already have a `.deb` but you are on Arch? Or an `.rpm` and you run Ubuntu?
+Convert2Native also converts **between native formats** — `.deb` ↔ `.rpm`
+↔ `.pkg.tar.zst` in any direction. It unpacks the source package, carries
+over name/version/architecture/description, **translates dependency names**
+to each distro family (`python3-tk` → `python3-tkinter` → `tk`), re-detects
+library dependencies from the binaries, and repacks. Maintainer scripts
+(`postinst`, RPM scriptlets, Arch `.INSTALL`) are not carried over and are
+reported as a warning; unknown dependency names pass through unchanged with
+a warning so you can fix them in the dialog.
+
 ## Install Convert2Native
 
 One command (detects your distro, downloads the latest package from GitHub

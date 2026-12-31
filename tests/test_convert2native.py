@@ -329,5 +329,57 @@ class TestLanguageAndSettings(unittest.TestCase):
         self.assertFalse(settings["onboarded"])
 
 
+class TestNativeToNative(unittest.TestCase):
+    def _build_all(self, tmp):
+        meta = pn.PackageMeta(name="halo", display_name="HaloApp",
+                              version="1.2.3", arch="all",
+                              maintainer="Tes <tes@contoh.id>",
+                              description="Aplikasi halo",
+                              depends={"deb": ["python3", "python3-tk"],
+                                       "rpm": ["python3", "python3-tkinter"],
+                                       "pkg": ["python", "tk"]})
+        staging = Path(tmp) / "staging"
+        (staging / "usr/bin").mkdir(parents=True)
+        script = staging / "usr/bin/halo"
+        script.write_text("#!/bin/sh\necho halo\n")
+        script.chmod(0o755)
+        entries = pn.collect_files(staging)
+        outs = {}
+        for fmt, builder in pn.BUILDERS.items():
+            out = Path(tmp) / meta.filename_for(fmt)
+            builder(meta, staging, entries, out)
+            outs[fmt] = out
+        return outs
+
+    def test_roundtrip_all_directions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outs = self._build_all(tmp)
+            for src_fmt, src in outs.items():
+                info = pn.inspect_source(src)
+                self.assertEqual(info["kind"], src_fmt)
+                self.assertEqual(info["meta"]["name"], "halo")
+                self.assertEqual(info["meta"]["version"], "1.2.3")
+                self.assertEqual(info["meta"]["depends"]["deb"],
+                                 ["python3", "python3-tk"])
+                self.assertEqual(info["meta"]["depends"]["rpm"],
+                                 ["python3", "python3-tkinter"])
+                self.assertEqual(info["meta"]["depends"]["pkg"],
+                                 ["python", "tk"])
+                targets = [f for f in ("deb", "rpm", "pkg") if f != src_fmt]
+                result = pn.convert(src, targets, Path(tmp) / f"out-{src_fmt}")
+                self.assertEqual(len(result["results"]), 2)
+                for item in result["results"]:
+                    again = pn.inspect_source(Path(item["path"]))
+                    self.assertEqual(again["kind"], item["format"])
+                    self.assertEqual(again["meta"]["name"], "halo")
+
+    def test_translate_depends_unknown_and_rpmlib(self):
+        depends, unknown = pn.translate_depends(
+            "rpm", ["python3-tkinter", "rpmlib(PayloadFilesHavePrefix) <= 4.0",
+                    "paket-aneh >= 1.0"])
+        self.assertEqual(depends["deb"], ["python3-tk", "paket-aneh"])
+        self.assertEqual(unknown, ["paket-aneh"])
+
+
 if __name__ == "__main__":
     unittest.main()

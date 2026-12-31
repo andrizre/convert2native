@@ -11,5 +11,5 @@ Terminal=false
 Categories=Utility;Development;PackageManager;
 Keywords=deb;rpm;arch;appimage;flatpak;package;konversi;
 X-Packaged-By=Convert2Native
-MimeType=application/x-tar;application/gzip;application/x-compressed-tar;application/vnd.appimage;application/vnd.flatpak;
+MimeType=application/x-tar;application/gzip;application/x-compressed-tar;application/vnd.appimage;application/vnd.flatpak;application/vnd.debian.binary-package;application/x-rpm;
 StartupNotify=true

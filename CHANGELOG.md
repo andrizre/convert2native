@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.8.0 — 2026-12-31
+
+- **Konversi native-ke-native** — `.deb` ↔ `.rpm` ↔ `.pkg.tar.zst` segala
+  arah: parser ketiga format ditulis sendiri (ar+control deb, header+cpio
+  RPM, .PKGINFO Arch), metadata dibawa, nama dependensi diterjemahkan antar
+  keluarga distro, dependensi ELF dideteksi ulang. Skrip maintainer tidak
+  ikut dan diperingatkan. GUI: filter sidebar Paket Native, file chooser dan
+  file manager menerima .deb/.rpm/.pkg.tar.zst.
+
 ## 2.7.0 — 2026-12-31
 
 Audit kesiapan publikasi (detail di `docs/audit-publikasi-v2.7.0.md`):

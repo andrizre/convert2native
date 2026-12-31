@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Convert2Native — ubah .tar.gz / .AppImage / .flatpak menjadi paket native
+Convert2Native — ubah .tar.gz / .AppImage / .flatpak / paket native menjadi paket native
 .deb (Debian/Ubuntu), .rpm (Fedora/RHEL/openSUSE) dan .pkg.tar.zst (Arch).
 
 GUI:  convert2native
@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 APP_NAME = "Convert2Native"
-APP_VERSION = "2.7.0"
+APP_VERSION = "2.8.0"
 BUILD_EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or int(time.time())
 
 
@@ -325,6 +325,7 @@ class Extracted:
     desktop_path: Path | None = None
     entry: str = ""                # perintah utama relatif terhadap payload
     flatpak_meta: dict = field(default_factory=dict)
+    native_meta: dict = field(default_factory=dict)  # metadata .deb/.rpm/.pkg sumber
     warnings: list = field(default_factory=list)
 
 
@@ -334,6 +335,12 @@ def detect_kind(path: Path) -> str:
         return "appimage"
     if name.endswith(".flatpak"):
         return "flatpak"
+    if name.endswith(".deb"):
+        return "deb"
+    if name.endswith(".rpm"):
+        return "rpm"
+    if name.endswith((".pkg.tar.zst", ".pkg.tar.xz", ".pkg.tar.gz")):
+        return "pkg"
     if name.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar")):
         return "tar"
     # Tebak dari isi: ELF dengan penanda AppImage, atau arsip tar.
@@ -342,12 +349,16 @@ def detect_kind(path: Path) -> str:
             head = fh.read(16)
     except OSError as exc:
         raise ConvertError(f"Tidak bisa membaca berkas: {exc}")
+    if head[:8] == b"!<arch>\n":
+        return "deb"
+    if head[:4] == b"\xed\xab\xee\xdb":
+        return "rpm"
     if head[:4] == b"\x7fELF" and head[8:11] in (b"\x02\x00\x00", b"\x01\x00\x00"):
         return "appimage"
     if tarfile.is_tarfile(path):
         return "tar"
     raise ConvertError(
-        "Format tidak dikenali. Yang didukung: .tar.gz/.tar.xz/.tgz, .AppImage, .flatpak.")
+        "Format tidak dikenali. Yang didukung: .tar.gz/.tar.xz/.tgz, .AppImage, .flatpak, .deb, .rpm, .pkg.tar.zst.")
 
 
 def _safe_join(base: Path, member_name: str) -> Path | None:
@@ -372,7 +383,8 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def extract_tar(path: Path, dest: Path) -> Extracted:
+def extract_tar(path: Path, dest: Path, kind: str = "tar",
+                allow_absolute_symlinks: bool = False) -> Extracted:
     dest.mkdir(parents=True, exist_ok=True)
     try:
         tf = tarfile.open(path, "r:*")
@@ -430,12 +442,17 @@ def extract_tar(path: Path, dest: Path) -> Extracted:
             # Symlink hanya boleh menunjuk ke dalam dest.
             linkname = member.linkname
             if os.path.isabs(linkname):
-                skipped += 1
-                continue
-            resolved = (target.parent / linkname).resolve()
-            if resolved != dest_resolved and dest_resolved not in resolved.parents:
-                skipped += 1
-                continue
+                if not allow_absolute_symlinks:
+                    skipped += 1
+                    continue
+                # Symlink absolut di paket native menunjuk path sistem
+                # tujuan (mis. /usr/bin/...); aman disimpan apa adanya
+                # karena penulisan berkas sudah selesai sebelum link dibuat.
+            else:
+                resolved = (target.parent / linkname).resolve()
+                if resolved != dest_resolved and dest_resolved not in resolved.parents:
+                    skipped += 1
+                    continue
             target.parent.mkdir(parents=True, exist_ok=True)
             if target.exists() or target.is_symlink():
                 target.unlink()
@@ -444,10 +461,10 @@ def extract_tar(path: Path, dest: Path) -> Extracted:
     if skipped:
         warnings.append(f"{skipped} entri tar dengan path/symlink tidak aman "
                         "dilewati.")
-    root = _strip_single_root(dest)
+    root = dest if kind != "tar" else _strip_single_root(dest)
     # Tolak tarball source code dengan pesan jelas, bukan paket kosong.
     names = {p.name for p in root.iterdir()} if root.exists() else set()
-    if names & {"CMakeLists.txt", "configure.ac", "meson.build", "Cargo.toml"} \
+    if kind == "tar" and names & {"CMakeLists.txt", "configure.ac", "meson.build", "Cargo.toml"} \
             and not _find_executables(root):
         raise ConvertError(
             "Tarball ini kelihatan seperti source code (ada "
@@ -455,7 +472,7 @@ def extract_tar(path: Path, dest: Path) -> Extracted:
             "belum ada binary-nya. Convert2Native mengemas binary yang sudah jadi — "
             "compile dulu, atau pakai tarball rilis binary dari proyeknya.")
     desktop, desktop_path = _find_desktop(root)
-    return Extracted("tar", root, desktop, desktop_path, warnings=warnings)
+    return Extracted(kind, root, desktop, desktop_path, warnings=warnings)
 
 
 def _strip_single_root(dest: Path) -> Path:
@@ -654,13 +671,466 @@ def _run(cmd, label):
     return proc
 
 
+
+# --------------------------------------------------------------------------- #
+# Konversi native-ke-native (.deb/.rpm/.pkg.tar.zst saling tukar)
+# --------------------------------------------------------------------------- #
+
+# Nama paket non-pustaka yang umum, untuk menerjemahkan dependensi antar
+# keluarga distro: (deb, rpm, arch).
+_PACKAGE_NAME_MAP = [
+    ("python3", "python3", "python"),
+    ("python3-tk", "python3-tkinter", "tk"),
+    ("zstd", "zstd", "zstd"),
+    ("librsvg2-bin", "librsvg2-tools", "librsvg"),
+    ("squashfs-tools", "squashfs-tools", "squashfs-tools"),
+    ("ostree", "ostree", "ostree"),
+    ("flatpak", "flatpak", "flatpak"),
+    ("zenity", "zenity", "zenity"),
+    ("policykit-1", "polkit", "polkit"),
+    ("ca-certificates", "ca-certificates", "ca-certificates"),
+    ("fontconfig", "fontconfig", "fontconfig"),
+    ("desktop-file-utils", "desktop-file-utils", "desktop-file-utils"),
+    ("hicolor-icon-theme", "hicolor-icon-theme", "hicolor-icon-theme"),
+    ("shared-mime-info", "shared-mime-info", "shared-mime-info"),
+    ("xdg-utils", "xdg-utils", "xdg-utils"),
+    ("curl", "curl", "curl"),
+    ("wget", "wget", "wget"),
+    ("git", "git", "git"),
+    ("ffmpeg", "ffmpeg", "ffmpeg"),
+    ("imagemagick", "ImageMagick", "imagemagick"),
+    ("sqlite3", "sqlite", "sqlite"),
+    ("openssl", "openssl", "openssl"),
+    ("libnotify-bin", "libnotify", "libnotify"),
+    ("dbus", "dbus", "dbus"),
+    ("systemd", "systemd", "systemd"),
+    ("udev", "systemd-udev", "systemd"),
+    ("mesa-utils", "mesa-demos", "mesa-demos"),
+    ("vulkan-tools", "vulkan-tools", "vulkan-tools"),
+    ("alsa-utils", "alsa-utils", "alsa-utils"),
+    ("pulseaudio", "pulseaudio", "pulseaudio"),
+    ("pipewire", "pipewire", "pipewire"),
+    ("wireplumber", "wireplumber", "wireplumber"),
+    ("bluez", "bluez", "bluez"),
+    ("network-manager", "NetworkManager", "networkmanager"),
+    ("udisks2", "udisks2", "udisks2"),
+    ("upower", "upower", "upower"),
+    ("accountsservice", "accountsservice", "accountsservice"),
+    ("gstreamer1.0-plugins-base", "gstreamer1-plugins-base", "gst-plugins-base"),
+    ("gstreamer1.0-plugins-good", "gstreamer1-plugins-good", "gst-plugins-good"),
+    ("libreoffice", "libreoffice", "libreoffice-fresh"),
+    ("firefox", "firefox", "firefox"),
+    ("chromium", "chromium", "chromium"),
+    ("default-jre", "java-latest-openjdk", "jre-openjdk"),
+    ("nodejs", "nodejs", "nodejs"),
+    ("npm", "npm", "npm"),
+    ("ruby", "ruby", "ruby"),
+    ("perl", "perl", "perl"),
+    ("php", "php", "php"),
+    ("lua5.4", "lua", "lua"),
+    ("tcl", "tcl", "tcl"),
+    ("tk", "tk", "tk"),
+    ("wine", "wine", "wine"),
+    ("steam", "steam", "steam"),
+    ("dosbox", "dosbox", "dosbox"),
+    ("scummvm", "scummvm", "scummvm"),
+    ("retroarch", "retroarch", "retroarch"),
+    ("godot", "godot", "godot"),
+    ("blender", "blender", "blender"),
+    ("gimp", "gimp", "gimp"),
+    ("inkscape", "inkscape", "inkscape"),
+    ("krita", "krita", "krita"),
+    ("obs-studio", "obs-studio", "obs-studio"),
+    ("vlc", "vlc", "vlc"),
+    ("mpv", "mpv", "mpv"),
+    ("audacity", "audacity", "audacity"),
+    ("kdenlive", "kdenlive", "kdenlive"),
+]
+
+
+def _dep_name(raw: str) -> str:
+    """Nama paket dari entri dependensi (buang versi/alternatif/arsitektur)."""
+    name = raw.split("|")[0].strip()
+    name = re.split(r"[\s(<>=:]", name)[0].strip()
+    return name
+
+
+def translate_depends(source_fmt: str, raw_deps: list) -> tuple:
+    """Terjemahkan dependensi paket sumber ke tiga keluarga distro.
+
+    Mengembalikan (depends dict, daftar nama yang tidak dikenal pemetaannya).
+    Nama tak dikenal diteruskan apa adanya ke semua format + diperingatkan,
+    karena dependensi dari ELF juga dideteksi ulang saat konversi.
+    """
+    index = {"deb": 0, "rpm": 1, "pkg": 2}[source_fmt]
+    table = {}
+    for triple in _PACKAGE_NAME_MAP + list(SONAME_MAP.values()):
+        table.setdefault(triple[index], triple)
+    depends = {"deb": [], "rpm": [], "pkg": []}
+    unknown = []
+    for raw in raw_deps:
+        if str(raw).strip().startswith(("rpmlib(", "config(")):
+            continue
+        name = _dep_name(str(raw))
+        if not name or name.startswith(("rpmlib(", "/", "config(")):
+            continue
+        triple = table.get(name)
+        if triple:
+            for fmt, pkg in zip(("deb", "rpm", "pkg"), triple):
+                if pkg not in depends[fmt]:
+                    depends[fmt].append(pkg)
+        else:
+            unknown.append(name)
+            for fmt in depends:
+                if name not in depends[fmt]:
+                    depends[fmt].append(name)
+    return depends, unknown
+
+
+def _normalize_native_arch(arch: str) -> str:
+    arch = (arch or "").strip().lower()
+    return {"amd64": "x86_64", "arm64": "aarch64", "all": "all",
+            "noarch": "all", "any": "all", "x86_64": "x86_64",
+            "aarch64": "aarch64", "armhf": "armv7l", "armel": "armv6l",
+            "i386": "i686", "i686": "i686"}.get(arch, arch or "all")
+
+
+def _split_version_release(value: str) -> tuple:
+    """'1:2.3.4-5' -> ('2.3.4', '5'); tanpa strip -> (value, '1')."""
+    value = (value or "").strip()
+    if ":" in value:                      # epoch dibuang
+        value = value.split(":", 1)[1]
+    if "-" in value:
+        version, release = value.rsplit("-", 1)
+        return version or "1.0.0", release or "1"
+    return value or "1.0.0", "1"
+
+
+def _decompress_payload(data: bytes, compressor: str) -> bytes:
+    compressor = (compressor or "gzip").lower()
+    if compressor in ("gzip", "gz", ""):
+        return gzip.decompress(data)
+    if compressor in ("xz", "lzma"):
+        import lzma
+        return lzma.decompress(data)
+    if compressor in ("bzip2", "bz2"):
+        import bz2
+        return bz2.decompress(data)
+    if compressor in ("zstd", "zst"):
+        try:
+            import zstandard
+            return zstandard.ZstdDecompressor().decompress(
+                data, max_output_size=1 << 31)
+        except ImportError:
+            pass
+        zstd = shutil.which("zstd")
+        if not zstd:
+            raise ConvertError(
+                "Payload terkompresi zstd butuh perintah zstd untuk dibongkar.")
+        proc = subprocess.run([zstd, "-d", "-c"], input=data,
+                              capture_output=True, timeout=900)
+        if proc.returncode != 0:
+            raise ConvertError("Gagal mendekompresi payload zstd.")
+        return proc.stdout
+    raise ConvertError(f"Kompresi payload tidak dikenal: {compressor}")
+
+
+def _extract_tar_bytes(data: bytes, dest: Path, kind: str) -> Extracted:
+    with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as fh:
+        fh.write(data)
+        tmp = Path(fh.name)
+    try:
+        return extract_tar(tmp, dest, kind=kind, allow_absolute_symlinks=True)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _parse_deb_control(text: str) -> dict:
+    fields = {}
+    key = None
+    for line in text.splitlines():
+        if line[:1] in (" ", "\t") and key:
+            fields[key] += "\n" + line[1:]
+        elif ":" in line:
+            key, value = line.split(":", 1)
+            key = key.strip()
+            fields[key] = value.strip()
+    return fields
+
+
+def extract_deb(path: Path, dest: Path, log=lambda *_: None) -> Extracted:
+    data = path.read_bytes()
+    if not data.startswith(b"!<arch>\n"):
+        raise ConvertError("Berkas .deb tidak valid (bukan arsip ar).")
+    members = {}
+    offset = 8
+    while offset + 60 <= len(data):
+        header = data[offset:offset + 60]
+        name = header[0:16].decode("ascii", "replace").strip().rstrip("/")
+        try:
+            size = int(header[48:58].decode("ascii", "replace").strip() or 0)
+        except ValueError:
+            break
+        members[name] = data[offset + 60:offset + 60 + size]
+        offset += 60 + size + (size % 2)
+    control_name = next((n for n in members if n.startswith("control.tar")), None)
+    data_name = next((n for n in members if n.startswith("data.tar")), None)
+    if not control_name or not data_name:
+        raise ConvertError("Berkas .deb tidak punya control.tar/data.tar.")
+    control = {}
+    scripts = []
+    with tarfile.open(fileobj=io.BytesIO(members[control_name]),
+                      mode="r:*") as tf:
+        for member in tf.getmembers():
+            base = Path(member.name).name
+            if base in ("preinst", "postinst", "prerm", "postrm", "config"):
+                scripts.append(base)
+            if base == "control" and member.isfile():
+                control = _parse_deb_control(
+                    tf.extractfile(member).read().decode("utf-8", "replace"))
+    version, release = _split_version_release(control.get("Version", ""))
+    depends, unknown = translate_depends(
+        "deb", [d for d in control.get("Depends", "").split(",") if d.strip()])
+    extracted = _extract_tar_bytes(members[data_name], dest, "deb")
+    extracted.native_meta = {
+        "name": control.get("Package", ""), "version": version,
+        "release": release, "arch": _normalize_native_arch(control.get("Architecture", "")),
+        "maintainer": control.get("Maintainer", ""),
+        "description": control.get("Description", "").splitlines()[0]
+                       if control.get("Description") else "",
+        "homepage": control.get("Homepage", ""), "license": "",
+        "section": control.get("Section", ""), "depends": depends,
+    }
+    if scripts:
+        extracted.warnings.append(
+            "Skrip maintainer .deb (" + ", ".join(scripts) + ") tidak ikut "
+            "dikonversi — periksa apakah paket tujuan membutuhkannya.")
+    if unknown:
+        extracted.warnings.append(
+            "Dependensi .deb belum dikenal pemetaannya, diteruskan apa "
+            "adanya: " + ", ".join(unknown))
+    log(f"Paket .deb: {extracted.native_meta['name']} {version}-{release}")
+    return extracted
+
+
+_RPM_TYPES = {0: ("x", 1), 1: ("B", 1), 2: ("B", 1), 3: ("H", 2),
+              4: ("I", 4), 5: ("Q", 8), 6: (None, 1), 7: (None, 1),
+              8: (None, 1), 9: (None, 1)}
+
+
+def _rpm_parse_header(data: bytes, offset: int) -> tuple:
+    """Baca satu header RPM; kembalikan (dict tag->nilai, offset sesudahnya)."""
+    if data[offset:offset + 3] != b"\x8e\xad\xe8":
+        raise ConvertError("Header RPM tidak valid.")
+    count, store_size = struct.unpack(">II", data[offset + 8:offset + 16])
+    index_at = offset + 16
+    store_at = index_at + count * 16
+    store = data[store_at:store_at + store_size]
+    values = {}
+    for i in range(count):
+        tag, typ, off, num = struct.unpack(
+            ">IIII", data[index_at + i * 16:index_at + i * 16 + 16])
+        if typ == 6:                       # string
+            end = store.find(b"\x00", off)
+            values[tag] = store[off:end].decode("utf-8", "replace")
+        elif typ in (8, 9):                # string array / i18n string
+            items, pos = [], off
+            for _ in range(num):
+                end = store.find(b"\x00", pos)
+                items.append(store[pos:end].decode("utf-8", "replace"))
+                pos = end + 1
+            values[tag] = items
+        elif typ in _RPM_TYPES and _RPM_TYPES[typ][0]:
+            fmt, size = _RPM_TYPES[typ]
+            values[tag] = [struct.unpack_from(">" + fmt, store, off + j * size)[0]
+                           for j in range(num)]
+        elif typ == 7:                     # bin
+            values[tag] = store[off:off + num]
+    return values, store_at + store_size
+
+
+def _extract_cpio(data: bytes, dest: Path) -> list:
+    """Bongkar payload cpio newc (format payload RPM) dengan aman."""
+    dest.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest.resolve()
+    warnings, skipped, deferred = [], 0, []
+    offset = 0
+    while offset + 110 <= len(data):
+        header = data[offset:offset + 110]
+        if header[:6] not in (b"070701", b"070702"):
+            break
+        fields = [int(header[6 + i * 8:14 + i * 8], 16) for i in range(13)]
+        mode, filesize, namesize = fields[1], fields[6], fields[11]
+        name = data[offset + 110:offset + 110 + namesize - 1].decode(
+            "utf-8", "replace")
+        body_at = offset + 110 + namesize
+        body_at += (-body_at) % 4
+        body = data[body_at:body_at + filesize]
+        offset = body_at + filesize + ((-filesize) % 4)
+        if name in ("TRAILER!!!", ""):
+            break
+        target = _safe_join(dest, name)
+        if target is None:
+            skipped += 1
+            continue
+        kind_bits = mode & 0o170000
+        if kind_bits == 0o120000:          # symlink: buat paling akhir
+            deferred.append((target, body.decode("utf-8", "replace")))
+        elif kind_bits == 0o040000:
+            if not target.is_symlink():
+                target.mkdir(parents=True, exist_ok=True)
+        elif kind_bits == 0o100000:
+            parent, unsafe = target.parent, False
+            while parent != dest and dest in parent.parents:
+                if parent.is_symlink():
+                    unsafe = True
+                    break
+                parent = parent.parent
+            if unsafe or target.is_symlink():
+                skipped += 1
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(body)
+            os.chmod(target, mode & 0o7777 or 0o644)
+        # device/fifo/socket dilewati
+    for target, linkname in deferred:
+        if not os.path.isabs(linkname):
+            resolved = (target.parent / linkname).resolve()
+            if resolved != dest_resolved and dest_resolved not in resolved.parents:
+                skipped += 1
+                continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists() or target.is_symlink():
+            target.unlink()
+        os.symlink(linkname, target)
+    if skipped:
+        warnings.append(f"{skipped} entri payload RPM tidak aman dilewati.")
+    return warnings
+
+
+def extract_rpm(path: Path, dest: Path, log=lambda *_: None) -> Extracted:
+    data = path.read_bytes()
+    if len(data) < 96 or data[:4] != b"\xed\xab\xee\xdb":
+        raise ConvertError("Berkas .rpm tidak valid (lead RPM tidak ditemukan).")
+    _sig, offset = _rpm_parse_header(data, 96)
+    offset += (-offset) % 8                # signature header di-pad ke 8
+    header, offset = _rpm_parse_header(data, offset)
+    payload = data[offset:]
+    compressor = header.get(1125, "gzip")  # PAYLOADCOMPRESSOR
+    if isinstance(compressor, list):
+        compressor = compressor[0] if compressor else "gzip"
+    cpio = _decompress_payload(payload, compressor)
+    warnings = _extract_cpio(cpio, dest)
+    desktop, desktop_path = _find_desktop(dest)
+    requires = header.get(1049, [])        # REQUIRENAME
+    if isinstance(requires, str):
+        requires = [requires]
+    depends, unknown = translate_depends("rpm", requires)
+    scripts = [label for tag, label in
+               ((1023, "prein"), (1024, "postin"), (1025, "preun"),
+                (1026, "postun")) if header.get(tag)]
+    if scripts:
+        warnings.append(
+            "Scriptlet .rpm (" + ", ".join(scripts) + ") tidak ikut "
+            "dikonversi — periksa apakah paket tujuan membutuhkannya.")
+    if unknown:
+        warnings.append(
+            "Dependensi .rpm belum dikenal pemetaannya, diteruskan apa "
+            "adanya: " + ", ".join(unknown))
+    summary = header.get(1004, "")
+    if isinstance(summary, list):
+        summary = summary[0] if summary else ""
+    extracted = Extracted("rpm", dest, desktop, desktop_path, warnings=warnings)
+    extracted.native_meta = {
+        "name": header.get(1000, ""), "version": header.get(1001, ""),
+        "release": str(header.get(1002, "1")).split(".")[0] or "1",
+        "arch": _normalize_native_arch(header.get(1022, "")),
+        "maintainer": "", "description": summary,
+        "homepage": header.get(1020, ""), "license": header.get(1014, ""),
+        "section": "", "depends": depends,
+    }
+    log(f"Paket .rpm: {extracted.native_meta['name']} "
+        f"{extracted.native_meta['version']}-{extracted.native_meta['release']}")
+    return extracted
+
+
+def extract_pkg(path: Path, dest: Path, log=lambda *_: None) -> Extracted:
+    raw = path.read_bytes()
+    name = path.name.lower()
+    if name.endswith(".zst"):
+        tar_bytes = _decompress_payload(raw, "zstd")
+    elif name.endswith(".xz"):
+        tar_bytes = _decompress_payload(raw, "xz")
+    elif name.endswith(".gz"):
+        tar_bytes = _decompress_payload(raw, "gzip")
+    else:
+        tar_bytes = raw
+    info, scripts = {}, []
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as tf:
+        for member in tf.getmembers():
+            base = Path(member.name).name
+            if base == ".INSTALL":
+                scripts.append(base)
+            if base == ".PKGINFO" and member.isfile():
+                for line in tf.extractfile(member).read().decode(
+                        "utf-8", "replace").splitlines():
+                    if " = " in line:
+                        key, value = line.split(" = ", 1)
+                        info.setdefault(key.strip(), []).append(value.strip())
+    if "pkgname" not in info:
+        raise ConvertError("Berkas .pkg.tar tidak punya .PKGINFO — bukan paket Arch?")
+    version, release = _split_version_release(info.get("pkgver", [""])[0])
+    depends, unknown = translate_depends("pkg", info.get("depend", []))
+    # Ekstrak payload tanpa berkas metadata Arch di akar.
+    with tempfile.TemporaryDirectory(prefix="convert2native-pkg-") as tmp:
+        tmp_tar = Path(tmp) / "payload.tar"
+        with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as src, \
+                tarfile.open(tmp_tar, "w") as dst:
+            for member in src.getmembers():
+                if Path(member.name).name in (".PKGINFO", ".MTREE",
+                                              ".INSTALL", ".BUILDINFO") \
+                        and "/" not in member.name.strip("./"):
+                    continue
+                dst.addfile(member, src.extractfile(member)
+                            if member.isfile() else None)
+        extracted = extract_tar(tmp_tar, dest, kind="pkg",
+                                allow_absolute_symlinks=True)
+    extracted.native_meta = {
+        "name": info["pkgname"][0], "version": version, "release": release,
+        "arch": _normalize_native_arch(info.get("arch", [""])[0]),
+        "maintainer": info.get("packager", [""])[0],
+        "description": info.get("pkgdesc", [""])[0],
+        "homepage": info.get("url", [""])[0],
+        "license": info.get("license", [""])[0],
+        "section": "", "depends": depends,
+    }
+    if scripts:
+        extracted.warnings.append(
+            "Skrip .INSTALL Arch tidak ikut dikonversi — periksa apakah "
+            "paket tujuan membutuhkannya.")
+    if unknown:
+        extracted.warnings.append(
+            "Dependensi Arch belum dikenal pemetaannya, diteruskan apa "
+            "adanya: " + ", ".join(unknown))
+    log(f"Paket Arch: {extracted.native_meta['name']} {version}-{release}")
+    return extracted
+
+
 def extract_source(path: Path, dest: Path, log=lambda *_: None) -> Extracted:
     kind = detect_kind(path)
     if kind == "tar":
         return extract_tar(path, dest)
     if kind == "appimage":
         return extract_appimage(path, dest, log)
-    return extract_flatpak(path, dest, log)
+    if kind == "flatpak":
+        return extract_flatpak(path, dest, log)
+    if kind == "deb":
+        return extract_deb(path, dest, log)
+    if kind == "rpm":
+        return extract_rpm(path, dest, log)
+    if kind == "pkg":
+        return extract_pkg(path, dest, log)
+    raise ConvertError(f"Jenis sumber tidak dikenal: {kind}")
 
 
 # --------------------------------------------------------------------------- #
@@ -709,7 +1179,21 @@ def build_staging(extracted: Extracted, meta: PackageMeta, staging: Path,
     wrapper_target = None      # path absolut di sistem tujuan yang dijalankan wrapper
     wrapper_env = []
 
-    if extracted.kind == "flatpak":
+    if extracted.kind in ("deb", "rpm", "pkg"):
+        # Paket native sudah rootfs: salin apa adanya, metadata saja yang
+        # diterjemahkan ke format tujuan.
+        for part in sorted(root.iterdir()):
+            if part.is_dir() and not part.is_symlink():
+                _copy_tree(part, staging / part.name)
+            elif part.is_symlink():
+                target = staging / part.name
+                if target.exists() or target.is_symlink():
+                    target.unlink()
+                os.symlink(os.readlink(part), target)
+            elif part.is_file():
+                shutil.copy2(part, staging / part.name)
+        log(f"Paket {extracted.kind} dibongkar apa adanya (rootfs).")
+    elif extracted.kind == "flatpak":
         files_dir = root / "files"
         payload_src = files_dir if files_dir.is_dir() else root
         _copy_tree(payload_src, staging / "opt" / name)
@@ -1373,10 +1857,34 @@ def suggest_meta(source: Path, extracted: Extracted) -> PackageMeta:
         meta.version = guess["version"]
     if guess["arch"]:
         meta.arch = guess["arch"]
+    native = extracted.native_meta
+    if native:
+        if native.get("name"):
+            meta.name = slugify(native["name"])
+            meta.display_name = native["name"]
+        if native.get("version"):
+            meta.version = native["version"]
+        if native.get("release"):
+            meta.release = str(native["release"])
+        if native.get("arch"):
+            meta.arch = native["arch"]
+        if native.get("maintainer"):
+            meta.maintainer = native["maintainer"]
+        if native.get("description"):
+            meta.description = native["description"]
+        if native.get("homepage"):
+            meta.homepage = native["homepage"]
+        if native.get("license"):
+            meta.license = native["license"]
+        if native.get("section"):
+            meta.section = native["section"]
+        if native.get("depends"):
+            meta.depends = {fmt: list(deps)
+                            for fmt, deps in native["depends"].items()}
     desktop = extracted.desktop
     if desktop.get("Name"):
         meta.display_name = desktop["Name"]
-        if extracted.kind != "flatpak":
+        if extracted.kind not in ("flatpak", "deb", "rpm", "pkg"):
             meta.name = slugify(desktop.get("X-Flatpak") or guess["name"])
     if desktop.get("Comment"):
         meta.description = desktop["Comment"]
@@ -1392,8 +1900,9 @@ def suggest_meta(source: Path, extracted: Extracted) -> PackageMeta:
         runtime_parts = extracted.flatpak_meta.get("Application.runtime", "").split("/")
         if len(runtime_parts) >= 2 and runtime_parts[1] in _ARCH_TOKENS:
             meta.arch = _ARCH_TOKENS[runtime_parts[1]]
-    # Arsitektur dari binary utama lebih bisa dipercaya daripada nama berkas.
-    for candidate in _find_executables(extracted.root, limit=60):
+    # Arsitektur dari binary utama lebih bisa dipercaya daripada nama berkas
+    # (kecuali paket native: arsitektur metadata-nya yang benar).
+    for candidate in ([] if native else _find_executables(extracted.root, limit=60)):
         arch = elf_arch(candidate)
         if arch:
             meta.arch = arch
@@ -2307,7 +2816,7 @@ def main(argv=None) -> int:
         return run_gui(open_file=str(Path(argv[0]).resolve()))
     parser = argparse.ArgumentParser(
         prog="convert2native",
-        description="Kelola aplikasi .tar.gz/.AppImage/.flatpak sebagai paket native "
+        description="Kelola aplikasi .tar.gz/.AppImage/.flatpak/.deb/.rpm/.pkg.tar.zst sebagai paket native "
                     ".deb/.rpm/.pkg.tar.zst")
     parser.add_argument("--version", action="version",
                         version=f"Convert2Native {APP_VERSION}")
@@ -2546,22 +3055,23 @@ _LANG = "id"
 _EN = {
     "Semua Aplikasi": "All Apps", "Terpasang": "Installed",
     "Belum Terpasang": "Not Installed", "Belum terpasang": "Not installed",
-    "Aplikasi Sistem": "System Apps", "Perangkat & OS": "Device & OS",
+    "Aplikasi Sistem": "System Apps",
+    "Paket Native": "Native Packages", "Perangkat & OS": "Device & OS",
     "Aplikasi": "Apps", "Sistem": "System",
     "+  Tambah Aplikasi": "+  Add App", "Tambah aplikasi": "Add app",
     "Perbarui aplikasi": "Update app",
     "Cari aplikasi...": "Search apps...",
     "Kelola aplikasi Anda dengan mudah dan cepat":
         "Manage your apps easily and quickly",
-    ".tar.gz · AppImage · Flatpak\n→ paket native terkelola":
+    ".tar.gz · AppImage · Flatpak · Native\n→ paket native terkelola":
         ".tar.gz · AppImage · Flatpak\n→ managed native packages",
     "Tampilan: Grid": "View: Grid", "Tampilan: Daftar": "View: List",
     "Sortir: Nama A–Z": "Sort: Name A–Z", "Sortir: Terbaru": "Sort: Newest",
     "Sortir: Ukuran": "Sort: Size",
     "Siap digunakan": "Ready", "Distro:": "Distro:",
     "distro tidak dikenal": "unknown distro",
-    "Perpustakaan masih kosong.\n\n1  Pilih berkas .tar.gz, .AppImage, atau .flatpak\n2  convert2native mengemasnya jadi paket native\n3  Pasang, jalankan, copot, dan perbarui dari sini":
-        "Your library is empty.\n\n1  Pick a .tar.gz, .AppImage, or .flatpak file\n2  convert2native packs it into a native package\n3  Install, run, remove, and update it from here",
+    "Perpustakaan masih kosong.\n\n1  Pilih berkas .tar.gz, .AppImage, .flatpak, atau paket native\n2  convert2native mengemasnya jadi paket native\n3  Pasang, jalankan, copot, dan perbarui dari sini":
+        "Your library is empty.\n\n1  Pick a .tar.gz, .AppImage, .flatpak, or native package file\n2  convert2native packs it into a native package\n3  Install, run, remove, and update it from here",
     "Tidak ada aplikasi pada saringan ini.": "No apps in this filter.",
     "Tidak ada aplikasi GUI terdeteksi di sistem.":
         "No GUI apps detected on this system.",
@@ -2583,10 +3093,10 @@ _EN = {
     "Status: belum terpasang": "Status: not installed",
     "Ukuran terpasang:": "Installed size:", "Sumber:": "Source:",
     "Paket:": "Package:", "Versi": "Version",
-    "Pilih berkas .tar.gz, .AppImage, atau .flatpak":
-        "Pick a .tar.gz, .AppImage, or .flatpak file",
-    "Pilih berkas versi baru (.tar.gz / .AppImage / .flatpak)":
-        "Pick the new version file (.tar.gz / .AppImage / .flatpak)",
+    "Pilih berkas aplikasi / paket native":
+        "Pick an app file / native package",
+    "Pilih berkas versi baru":
+        "Pick the new version file",
     "Metadata terisi otomatis dari isi berkas — biasanya cukup pilih berkas lalu konversi.":
         "Metadata is filled in from the file automatically — usually just pick the file and convert.",
     "Berkas sumber": "Source file", "Pilih…": "Browse…",
@@ -2650,7 +3160,7 @@ _EN = {
     "convert2native — pengelola aplikasi native":
         "convert2native — native app manager",
     "Paket aplikasi": "App packages", "Semua berkas": "All files",
-    "Pilih .tar.gz / .AppImage / .flatpak": "Pick .tar.gz / .AppImage / .flatpak",
+    "Pilih berkas aplikasi": "Pick an app file",
     "Folder tidak ditemukan": "Folder not found",
     "Berkas paketnya tidak ditemukan lagi.": "The package file is gone.",
     "Gagal menjalankan": "Failed to run",
@@ -2731,7 +3241,9 @@ def tr(text):
 # --------------------------------------------------------------------------- #
 
 KIND_LABEL = {"appimage": "AppImage", "flatpak": "Flatpak", "tar": "Tarball",
+              "deb": ".deb", "rpm": ".rpm", "pkg": "Arch pkg",
               "system": "Sistem"}
+NATIVE_KINDS = ("deb", "rpm", "pkg")
 
 
 def run_gui(open_file: str | None = None) -> int:
@@ -3050,6 +3562,7 @@ def run_gui(open_file: str | None = None) -> int:
         ("appimage", "cube", "AppImage", "#b8c7de"),
         ("flatpak", "leaf", "Flatpak", GREEN),
         ("tar", "doc", "Tarball", "#b8c7de"),
+        ("native", "cube", "Paket Native", "#e0a32e"),
         ("system", "gear", "Aplikasi Sistem", "#b8c7de"),
         ("device", "cpu", "Perangkat & OS", "#7db4ff"),
     ]
@@ -3066,6 +3579,8 @@ def run_gui(open_file: str | None = None) -> int:
             return len(state["system_apps"])
         if key == "device":
             return None
+        if key == "native":
+            return sum(1 for a in apps if a.get("kind") in NATIVE_KINDS)
         return sum(1 for a in apps if a.get("kind") == key)
     nav_canvases = {}
 
@@ -3385,6 +3900,8 @@ def run_gui(open_file: str | None = None) -> int:
                 continue
             if key == "not_installed" and app.get("installed"):
                 continue
+            if key == "native" and app.get("kind") not in NATIVE_KINDS:
+                continue
             if key in KIND_LABEL and key != "system" and app.get("kind") != key:
                 continue
             if query and query not in app["display_name"].lower() \
@@ -3680,7 +4197,7 @@ def run_gui(open_file: str | None = None) -> int:
                 text = "Tidak ada aplikasi pada saringan ini."
             else:
                 text = ("Perpustakaan masih kosong.\n\n"
-                        "1  Pilih berkas .tar.gz, .AppImage, atau .flatpak\n"
+                        "1  Pilih berkas .tar.gz, .AppImage, .flatpak, atau paket native\n"
                         "2  convert2native mengemasnya jadi paket native\n"
                         "3  Pasang, jalankan, copot, dan perbarui dari sini")
             tk.Label(empty, text=tr(text), bg=BG, fg=MUTED, font=("Sans", 12),
@@ -4224,7 +4741,7 @@ def run_gui(open_file: str | None = None) -> int:
                      f"--title={title}",
                      f"--filename={start_dir}/",
                      "--file-filter=Paket aplikasi | *.tar.gz *.tgz *.tar.xz "
-                     "*.AppImage *.flatpak",
+                     "*.AppImage *.flatpak *.deb *.rpm *.pkg.tar.zst",
                      "--file-filter=Semua berkas | *"],
                     capture_output=True, text=True)
             finally:
@@ -4244,7 +4761,7 @@ def run_gui(open_file: str | None = None) -> int:
         path = filedialog.askopenfilename(
             parent=parent, title=title, initialdir=start_dir,
             filetypes=[("Paket aplikasi",
-                        "*.tar.gz *.tgz *.tar.xz *.AppImage *.flatpak"),
+                        "*.tar.gz *.tgz *.tar.xz *.AppImage *.flatpak *.deb *.rpm *.pkg.tar.zst"),
                        ("Semua berkas", "*.*")])
         if path:
             config["last_dir"] = str(Path(path).parent)
@@ -4299,9 +4816,9 @@ def run_gui(open_file: str | None = None) -> int:
                 padx=(0, 12 if col == 1 and span == 1 else 0))
 
         row = 0
-        tk.Label(body, text=("Pilih berkas versi baru (.tar.gz / .AppImage / .flatpak)"
+        tk.Label(body, text=("Pilih berkas versi baru"
                              if update_of else
-                             "Pilih berkas .tar.gz, .AppImage, atau .flatpak"),
+                             "Pilih berkas aplikasi / paket native"),
                  bg=BG, fg=TEXT, font=("Sans", 13, "bold")).grid(
                      row=row, column=0, columnspan=4, sticky="w", pady=(0, 4))
         row += 1
@@ -4383,7 +4900,7 @@ def run_gui(open_file: str | None = None) -> int:
 
         def pick_source():
             path = pick_file_dialog(
-                dialog, "Pilih .tar.gz / .AppImage / .flatpak")
+                dialog, "Pilih berkas aplikasi")
             if path:
                 vars_["source"].set(path)
                 inspect_async()
