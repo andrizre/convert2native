@@ -37,7 +37,7 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 APP_NAME = "Convert2Native"
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 BUILD_EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or int(time.time())
 
 
@@ -1581,6 +1581,184 @@ def distro_family(os_release_text: str | None = None):
     return None
 
 
+
+# --------------------------------------------------------------------------- #
+# Informasi perangkat & OS + pengaturan otomatis
+# --------------------------------------------------------------------------- #
+
+INSTALL_URL = ("https://raw.githubusercontent.com/andrizre/convert2native/"
+               "main/install.sh")
+
+
+def parse_os_release(text: str | None = None) -> dict:
+    if text is None:
+        try:
+            text = Path("/etc/os-release").read_text(
+                encoding="utf-8", errors="replace")
+        except OSError:
+            return {}
+    fields = {}
+    for line in text.splitlines():
+        if "=" in line:
+            key, _, value = line.partition("=")
+            fields[key.strip().lower()] = value.strip().strip('"')
+    return fields
+
+
+def _cpu_model() -> str:
+    try:
+        for line in Path("/proc/cpuinfo").read_text(
+                encoding="utf-8", errors="replace").splitlines():
+            if line.lower().startswith("model name"):
+                return line.partition(":")[2].strip()
+    except OSError:
+        pass
+    return platform.processor() or "tidak diketahui"
+
+
+def _ram_total_bytes() -> int:
+    try:
+        for line in Path("/proc/meminfo").read_text(
+                encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def normalize_arch(machine: str | None = None) -> str:
+    machine = (machine or platform.machine()).lower()
+    if machine in ("x86_64", "amd64"):
+        return "x86_64"
+    if machine in ("aarch64", "arm64"):
+        return "aarch64"
+    return machine or "x86_64"
+
+
+def device_info() -> dict:
+    """Informasi perangkat & OS untuk setup otomatis (lokal saja)."""
+    os_release = parse_os_release()
+    family = distro_family()
+    package_manager = {"deb": "apt/dpkg", "rpm": "dnf/rpm",
+                       "pkg": "pacman"}.get(family, "tidak dikenal")
+    tools = {tool: bool(shutil.which(tool)) for tool in
+             ("zstd", "unsquashfs", "ostree", "flatpak", "rsvg-convert",
+              "zenity", "pkexec", "sudo")}
+    return {
+        "hostname": platform.node(),
+        "os_name": os_release.get("pretty_name") or os_release.get("name")
+                   or "Linux",
+        "os_id": os_release.get("id", ""),
+        "os_version": os_release.get("version_id", ""),
+        "family": family,
+        "package_format": {"deb": ".deb", "rpm": ".rpm",
+                           "pkg": ".pkg.tar.zst"}.get(family, "semua format"),
+        "package_manager": package_manager,
+        "kernel": platform.release(),
+        "arch": normalize_arch(),
+        "machine": platform.machine(),
+        "cpu_model": _cpu_model(),
+        "cpu_cores": os.cpu_count() or 0,
+        "ram_bytes": _ram_total_bytes(),
+        "desktop": os.environ.get("XDG_CURRENT_DESKTOP", "") or "tidak diketahui",
+        "session": os.environ.get("XDG_SESSION_TYPE", "") or
+                   ("wayland" if os.environ.get("WAYLAND_DISPLAY") else
+                    "x11" if os.environ.get("DISPLAY") else "tidak diketahui"),
+        "python": platform.python_version(),
+        "user": os.environ.get("USER") or __import__("getpass").getuser(),
+        "home": str(Path.home()),
+        "tools": tools,
+        "app_version": APP_VERSION,
+    }
+
+
+def _default_maintainer(info: dict | None = None) -> str:
+    info = info or device_info()
+    name = email = ""
+    try:
+        proc = subprocess.run(["git", "config", "--global", "user.name"],
+                              capture_output=True, text=True, timeout=10)
+        name = proc.stdout.strip()
+        proc = subprocess.run(["git", "config", "--global", "user.email"],
+                              capture_output=True, text=True, timeout=10)
+        email = proc.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    if name and email:
+        return f"{name} <{email}>"
+    if name:
+        return name
+    user = info.get("user") or "pengguna"
+    return f"{user} <{user}@{info.get('hostname') or 'localhost'}>"
+
+
+def auto_settings(info: dict | None = None) -> dict:
+    """Pengaturan convert yang disiapkan otomatis dari perangkat & OS."""
+    info = info or device_info()
+    family = info.get("family")
+    return {
+        "formats": [family] if family in ("deb", "rpm", "pkg")
+                   else ["deb", "rpm", "pkg"],
+        "arch": info.get("arch") or "x86_64",
+        "maintainer": _default_maintainer(info),
+        "out_dir": str(Path.home() / "convert2native-hasil"),
+        "install_after": False,
+        "auto_deps": True,
+        "setup_done": True,
+        "setup_family": family,
+        "setup_os": info.get("os_name", ""),
+    }
+
+
+def settings_path() -> Path:
+    return data_dir() / "settings.json"
+
+
+def load_settings() -> dict:
+    """Pengaturan tersimpan; bila belum ada, setup otomatis dari perangkat."""
+    try:
+        saved = json.loads(settings_path().read_text(encoding="utf-8"))
+        if isinstance(saved, dict) and saved.get("setup_done"):
+            merged = auto_settings()
+            merged.update(saved)
+            return merged
+    except (OSError, ValueError):
+        pass
+    settings = auto_settings()
+    save_settings(settings)
+    return settings
+
+
+def save_settings(settings: dict) -> None:
+    try:
+        data_dir().mkdir(parents=True, exist_ok=True)
+        settings_path().write_text(
+            json.dumps(settings, indent=2, ensure_ascii=False),
+            encoding="utf-8")
+    except OSError:
+        pass
+
+
+def apply_auto_settings() -> tuple[dict, dict]:
+    info = device_info()
+    settings = auto_settings(info)
+    save_settings(settings)
+    return info, settings
+
+
+def self_install_command() -> str:
+    """Satu perintah untuk memasang convert2native dari GitHub Release."""
+    return f"curl -fsSL {INSTALL_URL} | sh"
+
+
+def self_uninstall_command(family: str | None = None) -> str:
+    family = family or distro_family()
+    return {"deb": "sudo apt remove convert2native",
+            "rpm": "sudo dnf remove convert2native",
+            "pkg": "sudo pacman -R convert2native"}.get(
+                family, "hapus paket convert2native lewat package manager distro")
+
 def installed_status(name: str, family: str | None = None):
     """(terpasang?, versi terpasang atau None) menurut package manager sistem."""
     family = family or distro_family()
@@ -1842,6 +2020,13 @@ def main(argv=None) -> int:
         p = sub.add_parser(cmd, help=help_text)
         p.add_argument("name", help="Nama paket aplikasi")
 
+    p_info = sub.add_parser(
+        "info", help="Informasi perangkat & OS + pengaturan otomatis")
+    p_info.add_argument("--json", action="store_true", help="Keluaran JSON")
+    sub.add_parser("setup",
+                   help="Setup pengaturan convert otomatis dari perangkat & OS")
+    sub.add_parser("install-command",
+                   help="Tampilkan satu perintah untuk memasang convert2native")
     sub.add_parser("gui", help="Buka antarmuka grafis (default bila ada display)")
     args = parser.parse_args(argv)
 
@@ -1853,6 +2038,45 @@ def main(argv=None) -> int:
         return run_gui()
 
     try:
+        if args.command in ("info", "setup", "install-command"):
+            if args.command == "install-command":
+                print(self_install_command())
+                return 0
+            if args.command == "setup":
+                info, settings = apply_auto_settings()
+                print("Pengaturan convert disiapkan otomatis dari perangkat ini:")
+            else:
+                info, settings = device_info(), load_settings()
+            if getattr(args, "json", False):
+                print(json.dumps({"device": info, "settings": settings},
+                                 indent=2, ensure_ascii=False))
+                return 0
+            ram_gib = info["ram_bytes"] / 1024 ** 3
+            print(f"Perangkat : {info['hostname']}")
+            print(f"OS        : {info['os_name']} "
+                  f"(kernel {info['kernel']})")
+            print(f"Distro    : {info['package_format']} via "
+                  f"{info['package_manager']}")
+            print(f"Arsitektur: {info['arch']} ({info['machine']})")
+            print(f"CPU       : {info['cpu_model']} ({info['cpu_cores']} core)")
+            print(f"RAM       : {ram_gib:.1f} GiB")
+            print(f"Desktop   : {info['desktop']} ({info['session']})")
+            print(f"Python    : {info['python']}")
+            tools = ", ".join(f"{name}={'ada' if ok else 'tidak ada'}"
+                              for name, ok in info["tools"].items())
+            print(f"Alat      : {tools}")
+            print("\nPengaturan convert otomatis:")
+            print(f"  Format hasil    : {', '.join(settings['formats'])}")
+            print(f"  Arsitektur      : {settings['arch']}")
+            print(f"  Maintainer      : {settings['maintainer']}")
+            print(f"  Folder hasil    : {settings['out_dir']}")
+            print(f"  Deteksi dependensi: "
+                  f"{'ya' if settings['auto_deps'] else 'tidak'}")
+            print(f"  Pasang setelah konversi: "
+                  f"{'ya' if settings['install_after'] else 'tidak'}")
+            print(f"\nPasang convert2native di perangkat lain:\n"
+                  f"  {self_install_command()}")
+            return 0
         if args.command == "inspect":
             info = inspect_source(Path(args.source),
                                   log=lambda m: print(m, file=sys.stderr))
@@ -1987,7 +2211,8 @@ def run_gui() -> int:
     family = distro_family()
     family_label = {"deb": "Debian/Ubuntu (.deb)", "rpm": "Fedora/RHEL (.rpm)",
                     "pkg": "Arch (.pkg.tar.zst)"}.get(family, "distro tidak dikenal")
-    state = {"filter": "all", "apps": [], "system_apps": [], "selected": None,
+    state = {"filter": os.environ.get("CONVERT2NATIVE_FILTER", "all"),
+             "apps": [], "system_apps": [], "selected": None,
              "busy": False, "images": [], "columns": 0, "compact": False,
              "card_canvases": []}
     search_var = tk.StringVar()
@@ -2085,6 +2310,24 @@ def run_gui() -> int:
                                cy + s * 0.62, outline=color, width=2)
             canvas.create_oval(cx - s * 0.22, cy - s * 0.22, cx + s * 0.22,
                                cy + s * 0.22, fill=color, outline="")
+        elif kind == "cpu":
+            rounded_rect(canvas, cx - s * 0.72, cy - s * 0.72, cx + s * 0.72,
+                         cy + s * 0.72, 3, outline=color, fill="", width=2)
+            rounded_rect(canvas, cx - s * 0.3, cy - s * 0.3, cx + s * 0.3,
+                         cy + s * 0.3, 2, fill=color, outline="")
+            for offset in (-0.45, 0, 0.45):
+                canvas.create_line(cx + s * offset, cy - s,
+                                   cx + s * offset, cy - s * 0.72,
+                                   fill=color, width=2)
+                canvas.create_line(cx + s * offset, cy + s * 0.72,
+                                   cx + s * offset, cy + s,
+                                   fill=color, width=2)
+                canvas.create_line(cx - s, cy + s * offset,
+                                   cx - s * 0.72, cy + s * offset,
+                                   fill=color, width=2)
+                canvas.create_line(cx + s * 0.72, cy + s * offset,
+                                   cx + s, cy + s * offset,
+                                   fill=color, width=2)
         elif kind == "search":
             canvas.create_oval(cx - s, cy - s, cx + s * 0.55, cy + s * 0.55,
                                outline=color, width=2)
@@ -2209,6 +2452,7 @@ def run_gui() -> int:
         ("flatpak", "leaf", "Flatpak", GREEN),
         ("tar", "doc", "Tarball", "#b8c7de"),
         ("system", "gear", "Terpasang di Sistem", "#b8c7de"),
+        ("device", "cpu", "Perangkat & OS", "#7db4ff"),
     ]
 
     def nav_count(key):
@@ -2221,6 +2465,8 @@ def run_gui() -> int:
             return sum(1 for a in apps if not a.get("installed"))
         if key == "system":
             return len(state["system_apps"])
+        if key == "device":
+            return None
         return sum(1 for a in apps if a.get("kind") == key)
     nav_canvases = {}
 
@@ -2244,9 +2490,11 @@ def run_gui() -> int:
         count = nav_count(key)
         label_font = ("Sans", 10, "bold" if selected else "normal")
         canvas.create_text(48, 23,
-                           text=fit_text(label, label_font, width - 90),
+                           text=fit_text(label, label_font, width - 84),
                            anchor="w", fill="white" if selected else TEXT,
                            font=label_font)
+        if count is None:
+            return
         badge = str(count)
         badge_w = max(26, len(badge) * 8 + 14)
         rounded_rect(canvas, width - badge_w - 10, 13, width - 10, 33, 10,
@@ -2274,7 +2522,7 @@ def run_gui() -> int:
         canvas.bind("<FocusIn>", lambda e, k=key: draw_nav(k))
         canvas.bind("<FocusOut>", lambda e, k=key: draw_nav(k))
         nav_canvases[key] = canvas
-        if key in ("not_installed", "tar"):
+        if key in ("not_installed", "tar", "system"):
             separator = tk.Frame(sidebar, bg=BORDER, height=1)
             separator.pack(fill="x", padx=22, pady=10)
             nav_separators.append(separator)
@@ -2288,7 +2536,10 @@ def run_gui() -> int:
     rounded_rect(deco, 16, 104, 238, 140, 10, fill=PANEL, outline=BORDER)
     deco.create_text(34, 122, text="ⓘ", fill=MUTED, font=("Sans", 12))
     deco.create_text(52, 122, text=f"Distro: {family_label}", anchor="w",
-                     fill=MUTED, font=("Sans", 9))
+                     fill=MUTED, font=("Sans", 10))
+    deco.configure(cursor="hand2")
+    deco.bind("<Button-1>", lambda e: set_filter("device")
+              if e.y > 100 else None)
 
     # ---------- area utama ---------- #
     main = tk.Frame(root, bg=BG)
@@ -2495,6 +2746,99 @@ def run_gui() -> int:
                        f"{sum(1 for a in state['apps'] if a.get('installed'))} "
                        f"terpasang")
 
+    def render_device_page():
+        info = device_info()
+        settings = load_settings()
+        set_status(f"{info['os_name']} · {info['arch']} · format "
+                   f"{info['package_format']}")
+        page = tk.Frame(grid_frame, bg=BG)
+        page.pack(fill="both", expand=True, padx=6, pady=6)
+
+        def info_card(title, rows):
+            card = tk.Frame(page, bg=CARD, highlightbackground=BORDER,
+                            highlightthickness=1)
+            card.pack(fill="x", pady=(0, 14))
+            tk.Label(card, text=title, bg=CARD, fg=TEXT,
+                     font=("Sans", 14, "bold")).pack(anchor="w", padx=18,
+                                                     pady=(14, 8))
+            for label_text, value in rows:
+                row_frame = tk.Frame(card, bg=CARD)
+                row_frame.pack(fill="x", padx=18, pady=2)
+                tk.Label(row_frame, text=label_text, bg=CARD, fg=MUTED,
+                         font=("Sans", 11), width=24, anchor="w").pack(
+                             side="left")
+                tk.Label(row_frame, text=value, bg=CARD, fg=TEXT,
+                         font=("Sans", 11), wraplength=520,
+                         justify="left").pack(side="left")
+            tk.Frame(card, bg=CARD, height=12).pack()
+            return card
+
+        ram_gib = info["ram_bytes"] / 1024 ** 3
+        info_card("Perangkat & OS", [
+            ("Perangkat", info["hostname"]),
+            ("Sistem operasi", f"{info['os_name']} (kernel {info['kernel']})"),
+            ("Keluarga distro",
+             f"{info['package_format']} via {info['package_manager']}"),
+            ("Arsitektur", f"{info['arch']} ({info['machine']})"),
+            ("CPU", f"{info['cpu_model']} ({info['cpu_cores']} core)"),
+            ("RAM", f"{ram_gib:.1f} GiB"),
+            ("Desktop", f"{info['desktop']} ({info['session']})"),
+            ("Python", info["python"]),
+            ("Alat pendukung",
+             ", ".join(f"{name} {'✓' if ok else '✗'}"
+                       for name, ok in info["tools"].items())),
+        ])
+        format_labels = {"deb": ".deb", "rpm": ".rpm", "pkg": ".pkg.tar.zst"}
+        info_card("Pengaturan convert otomatis", [
+            ("Format hasil",
+             ", ".join(format_labels.get(f, f) for f in settings["formats"])),
+            ("Arsitektur paket", settings["arch"]),
+            ("Maintainer", settings["maintainer"]),
+            ("Folder hasil", settings["out_dir"]),
+            ("Deteksi dependensi", "ya" if settings["auto_deps"] else "tidak"),
+            ("Pasang setelah konversi",
+             "ya" if settings["install_after"] else "tidak"),
+            ("Disetup dari", settings.get("setup_os") or info["os_name"]),
+        ])
+
+        install_card = tk.Frame(page, bg=CARD, highlightbackground=BORDER,
+                                highlightthickness=1)
+        install_card.pack(fill="x", pady=(0, 14))
+        tk.Label(install_card, text="Pasang convert2native lewat command",
+                 bg=CARD, fg=TEXT, font=("Sans", 14, "bold")).pack(
+                     anchor="w", padx=18, pady=(14, 6))
+        tk.Label(install_card,
+                 text="Satu perintah ini mendeteksi distro, mengunduh paket "
+                      "terbaru dari GitHub Release, dan memasangnya:",
+                 bg=CARD, fg=MUTED, font=("Sans", 11), wraplength=640,
+                 justify="left").pack(anchor="w", padx=18)
+        command_box = tk.Label(install_card, text=self_install_command(),
+                               bg=BG, fg=GREEN, font=("Monospace", 11),
+                               padx=14, pady=10, anchor="w")
+        command_box.pack(fill="x", padx=18, pady=10)
+        tk.Label(install_card,
+                 text=f"Copot: {self_uninstall_command(info['family'])}",
+                 bg=CARD, fg=MUTED, font=("Monospace", 10)).pack(
+                     anchor="w", padx=18, pady=(0, 8))
+        buttons = tk.Frame(install_card, bg=CARD)
+        buttons.pack(anchor="w", padx=18, pady=(0, 16))
+
+        def copy_install_command():
+            root.clipboard_clear()
+            root.clipboard_append(self_install_command())
+            set_status("Perintah install disalin ke clipboard.")
+
+        def reapply_auto():
+            apply_auto_settings()
+            set_status("Pengaturan convert disetup ulang dari perangkat ini.")
+            render()
+
+        make_button(buttons, "Salin Perintah Install", copy_install_command,
+                    bg=ACCENT, fg="white", width=240, height=42, bold=True,
+                    outline=ACCENT, icon="doc").pack(side="left", padx=(0, 10))
+        make_button(buttons, "Setup Ulang Otomatis", reapply_auto,
+                    width=240, height=42, icon="refresh").pack(side="left")
+
     def render():
         titles = {k: label for k, _i, label, _c in nav_items}
         title_var.set(titles.get(state["filter"], "Aplikasi"))
@@ -2505,6 +2849,10 @@ def run_gui() -> int:
         for k in nav_canvases:
             draw_nav(k)
         draw_search_box()
+        if state["filter"] == "device":
+            render_device_page()
+            render_detail()
+            return
         apps = visible_apps()
         update_status_context(len(apps))
         if not apps:
@@ -3009,16 +3357,21 @@ def run_gui() -> int:
                  ("source", "name", "display_name", "version", "release", "arch",
                   "maintainer", "description", "homepage", "license", "out",
                   "depends_deb", "depends_rpm", "depends_pkg")}
+        settings = load_settings()
         vars_["release"].set("1")
-        vars_["arch"].set("x86_64")
+        vars_["arch"].set(settings.get("arch") or "x86_64")
         vars_["license"].set("custom")
-        vars_["out"].set(str(Path.home() / "convert2native-hasil"))
-        # Default: format distro tuan rumah saja (semua bila tidak dikenal)
-        fmt_vars = {fmt: tk.BooleanVar(value=(family is None or fmt == family))
-                    for fmt in ("deb", "rpm", "pkg")}
+        vars_["maintainer"].set(settings.get("maintainer", ""))
+        vars_["out"].set(settings.get("out_dir") or
+                         str(Path.home() / "convert2native-hasil"))
+        # Default dari setup otomatis perangkat (format distro tuan rumah)
+        fmt_vars = {fmt: tk.BooleanVar(
+            value=fmt in settings.get("formats", []))
+            for fmt in ("deb", "rpm", "pkg")}
         terminal_var = tk.BooleanVar(value=False)
-        auto_deps_var = tk.BooleanVar(value=True)
-        install_var = tk.BooleanVar(value=False)
+        auto_deps_var = tk.BooleanVar(value=bool(settings.get("auto_deps", True)))
+        install_var = tk.BooleanVar(
+            value=bool(settings.get("install_after", False)))
         busy = {"inspecting": False, "generation": 0}
         if update_of:
             vars_["name"].set(update_of["name"])
@@ -3306,6 +3659,16 @@ def run_gui() -> int:
                     for warning in result["warnings"]:
                         log(f"PERINGATAN: {warning}")
                     entry_app = register_app(result)
+                    saved = load_settings()
+                    saved.update({
+                        "formats": formats,
+                        "arch": vars_["arch"].get(),
+                        "maintainer": vars_["maintainer"].get(),
+                        "out_dir": vars_["out"].get(),
+                        "auto_deps": bool(auto_deps_var.get()),
+                        "install_after": bool(install_var.get()),
+                    })
+                    save_settings(saved)
                     installed = False
                     if install_var.get():
                         install_app(entry_app, log=log)

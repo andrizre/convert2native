@@ -232,5 +232,31 @@ class TestManager(unittest.TestCase):
             self.assertFalse(pn.remove_from_library("halo"))
 
 
+class TestDeviceSetup(unittest.TestCase):
+    def test_device_info_and_auto_settings(self):
+        info = pn.device_info()
+        for key in ("hostname", "os_name", "family", "arch", "cpu_model",
+                    "ram_bytes", "tools"):
+            self.assertIn(key, info)
+        self.assertIn(info["arch"], ("x86_64", "aarch64"))
+        settings = pn.auto_settings(info)
+        self.assertTrue(settings["setup_done"])
+        self.assertEqual(settings["arch"], info["arch"])
+        if info["family"] in ("deb", "rpm", "pkg"):
+            self.assertEqual(settings["formats"], [info["family"]])
+        self.assertTrue(settings["out_dir"].endswith("convert2native-hasil"))
+        self.assertIn("install.sh", pn.self_install_command())
+        self.assertIn("convert2native", pn.self_uninstall_command("pkg"))
+
+    def test_settings_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["CONVERT2NATIVE_HOME"] = str(Path(tmp) / "home")
+            settings = pn.load_settings()  # setup otomatis pertama kali
+            self.assertTrue(settings["setup_done"])
+            settings["install_after"] = True
+            pn.save_settings(settings)
+            self.assertTrue(pn.load_settings()["install_after"])
+
+
 if __name__ == "__main__":
     unittest.main()

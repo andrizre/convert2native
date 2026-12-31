@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.3.0 — 2026-12-31
+
+- **Halaman Perangkat & OS** di sidebar (juga lewat klik pill distro):
+  hostname, distro + kernel, keluarga paket, arsitektur, CPU, RAM,
+  desktop/sesi, Python, dan alat pendukung yang tersedia.
+- **Pengaturan convert ter-setup otomatis** dari perangkat & OS dan tersimpan
+  di `~/.local/share/convert2native/settings.json`: format hasil sesuai
+  distro, arsitektur paket sesuai mesin, maintainer dari konfigurasi git,
+  folder hasil `~/convert2native-hasil`. Dialog Tambah memakai pengaturan
+  ini sebagai default dan menyimpan pilihan terakhir.
+- **Install lewat satu perintah**:
+  `curl -fsSL https://raw.githubusercontent.com/andrizre/convert2native/main/install.sh | sh`
+  — mendeteksi distro, mengunduh paket terbaru dari GitHub Release,
+  memverifikasi SHA256, memasang dengan package manager distro, lalu
+  menjalankan setup otomatis. Mendukung `--dry-run` dan `--version vX.Y.Z`.
+- CLI baru: `convert2native info [--json]`, `convert2native setup`, dan
+  `convert2native install-command`.
+
 ## 2.2.0 — 2026-12-31
 
 Perbaikan dari audit UI/UX 31 Desember 2026:

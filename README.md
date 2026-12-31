@@ -19,15 +19,25 @@ punya Python 3.10+ — tidak perlu `dpkg-deb`, `rpmbuild`, atau `makepkg`.
 
 ## Pasang Convert2Native
 
+Satu perintah (mendeteksi distro, mengunduh paket terbaru dari GitHub
+Release, memverifikasi SHA256, lalu memasangnya):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/andrizre/convert2native/main/install.sh | sh
+```
+
+Atau unduh paketnya manual dari
+[GitHub Release](https://github.com/andrizre/convert2native/releases):
+
 ```bash
 # Debian/Ubuntu
-sudo apt install ./convert2native_2.2.0-1_all.deb
+sudo apt install ./convert2native_2.3.0-1_all.deb
 
 # Fedora/RHEL
-sudo dnf install ./convert2native-2.2.0-1.noarch.rpm
+sudo dnf install ./convert2native-2.3.0-1.noarch.rpm
 
 # Arch
-sudo pacman -U convert2native-2.2.0-1-any.pkg.tar.zst
+sudo pacman -U convert2native-2.3.0-1-any.pkg.tar.zst
 ```
 
 Copot: `sudo apt remove convert2native` / `sudo dnf remove convert2native` /
@@ -35,6 +45,26 @@ Copot: `sudo apt remove convert2native` / `sudo dnf remove convert2native` /
 
 Tanpa pasang pun bisa: `python3 src/convert2native.py` (GUI) atau
 `python3 src/convert2native.py convert ...` (CLI).
+
+## Perangkat & OS — setup otomatis
+
+Menu **Perangkat & OS** di sidebar (atau klik pill distro di kiri bawah)
+menampilkan informasi perangkat ini: hostname, distro + kernel, keluarga
+paket, arsitektur, CPU, RAM, desktop/sesi, dan alat pendukung yang tersedia.
+Dari situ pengaturan convert disiapkan otomatis dan tersimpan di
+`~/.local/share/convert2native/settings.json`: format hasil sesuai distro,
+arsitektur paket sesuai mesin, maintainer dari konfigurasi git, folder hasil
+`~/convert2native-hasil`. Dialog Tambah Aplikasi memakai pengaturan ini
+sebagai default, dan pilihan terakhir yang kamu ubah ikut tersimpan.
+
+Dari terminal:
+
+```bash
+convert2native info             # informasi perangkat & OS + pengaturan
+convert2native info --json      # keluaran JSON
+convert2native setup            # setup ulang pengaturan otomatis
+convert2native install-command  # tampilkan perintah install satu baris
+```
 
 ## Cara pakai
 
