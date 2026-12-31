@@ -1,8 +1,8 @@
-# Convert2Native
+| Release | License | Python |
+|:---:|:---:|:---:|
+| [![Release](https://img.shields.io/github/v/release/andrizre/convert2native)](https://github.com/andrizre/convert2native/releases) | [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) | [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org) |
 
-[![Release](https://img.shields.io/github/v/release/andrizre/convert2native)](https://github.com/andrizre/convert2native/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org)
+# Convert2Native
 
 **Bahasa Indonesia** · [English](README.md)
 
