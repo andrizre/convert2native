@@ -381,5 +381,19 @@ class TestNativeToNative(unittest.TestCase):
         self.assertEqual(unknown, ["paket-aneh"])
 
 
+class TestNativeMatchWarning(unittest.TestCase):
+    def test_matching_distro_warns(self):
+        original = pn.distro_family
+        try:
+            pn.distro_family = lambda *a, **k: "pkg"
+            self.assertIn("sudah native .pkg.tar.zst",
+                          pn.native_match_warning("pkg"))
+            self.assertIn("pacman -U", pn.native_match_warning("pkg"))
+            self.assertIsNone(pn.native_match_warning("deb"))
+            self.assertIsNone(pn.native_match_warning("tar"))
+        finally:
+            pn.distro_family = original
+
+
 if __name__ == "__main__":
     unittest.main()

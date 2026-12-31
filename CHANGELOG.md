@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.8.1 — 2026-12-31
+
+- **Perbaikan dialog Tambah** — seluruh isi dialog kini bisa digulir
+  (roda mouse + scrollbar) saat pengaturan lanjutan dibuka di layar kecil,
+  tombol Batal/Konversi menempel di bawah, dan tata letak panel lanjutan
+  tidak lagi mentok kiri (kolom label tetap, teks panjang membungkus).
+- **Peringatan paket sudah native** — bila berkas sumber paket native yang
+  sudah cocok dengan distro ini (mis. .pkg.tar.zst di Arch), dialog, log,
+  dan CLI memperingatkan tidak perlu dikonversi beserta perintah pasang
+  langsungnya.
+
 ## 2.8.0 — 2026-12-31
 
 - **Konversi native-ke-native** — `.deb` ↔ `.rpm` ↔ `.pkg.tar.zst` segala

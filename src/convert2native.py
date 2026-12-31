@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 APP_NAME = "Convert2Native"
-APP_VERSION = "2.8.0"
+APP_VERSION = "2.8.1"
 BUILD_EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or int(time.time())
 
 
@@ -1915,6 +1915,21 @@ def suggest_meta(source: Path, extracted: Extracted) -> PackageMeta:
     return meta
 
 
+def native_match_warning(kind: str) -> str | None:
+    """Peringatan bila paket native sumber sudah cocok dengan distro ini."""
+    if kind not in ("deb", "rpm", "pkg"):
+        return None
+    if distro_family() != kind:
+        return None
+    fmt = {"deb": ".deb", "rpm": ".rpm", "pkg": ".pkg.tar.zst"}[kind]
+    install = {"deb": "sudo apt install ./<berkas>.deb",
+               "rpm": "sudo dnf install ./<berkas>.rpm",
+               "pkg": "sudo pacman -U <berkas>.pkg.tar.zst"}[kind]
+    return (f"Paket ini sudah native {fmt} dan cocok dengan distro kamu — "
+            f"tidak perlu dikonversi, bisa langsung dipasang: {install}. "
+            "Konversi hanya perlu bila ingin format distro lain.")
+
+
 def inspect_source(source: Path, log=lambda *_: None) -> dict:
     source = source.expanduser()
     if not source.is_file():
@@ -1924,6 +1939,9 @@ def inspect_source(source: Path, log=lambda *_: None) -> dict:
         meta = suggest_meta(source, extracted)
         staging = Path(tmp) / "staging"
         warnings = build_staging(extracted, meta, staging, log)
+        match = native_match_warning(extracted.kind)
+        if match:
+            warnings.insert(0, match)
         entries = collect_files(staging)
         deps, unknown = detect_dependencies(staging, entries, log)
         return {
@@ -1965,6 +1983,10 @@ def convert(source: Path, formats: list, out_dir: Path, overrides: dict | None =
                 setattr(meta, key, value)
         staging = tmp_path / "staging"
         warnings = build_staging(extracted, meta, staging, log)
+        match = native_match_warning(extracted.kind)
+        if match:
+            warnings.insert(0, match)
+            log(f"PERINGATAN: {match}")
         entries = collect_files(staging)
         if not entries:
             raise ConvertError("Hasil bongkaran kosong — tidak ada yang bisa dikemas.")
@@ -4801,13 +4823,63 @@ def run_gui(open_file: str | None = None) -> int:
             vars_["name"].set(update_of["name"])
             vars_["display_name"].set(update_of["display_name"])
 
-        body = tk.Frame(dialog, bg=BG)
-        body.pack(fill="both", expand=True, padx=18, pady=14)
+        # Seluruh isi dialog bisa digulir (panel lanjutan membuat isinya
+        # lebih tinggi dari layar kecil); tombol Batal/Konversi tetap
+        # menempel di bawah, di luar area gulir.
+        footer = tk.Frame(dialog, bg=BG)
+        footer.pack(side="bottom", fill="x", padx=18, pady=(4, 14))
+        scroll_canvas = tk.Canvas(dialog, bg=BG, highlightthickness=0)
+        scroll_bar = ttk.Scrollbar(dialog, orient="vertical",
+                                   command=scroll_canvas.yview)
+        scroll_canvas.configure(yscrollcommand=scroll_bar.set)
+        scroll_bar.pack(side="right", fill="y")
+        scroll_canvas.pack(side="left", fill="both", expand=True)
+        body = tk.Frame(scroll_canvas, bg=BG)
+        body_window = scroll_canvas.create_window(
+            (18, 14), window=body, anchor="nw")
+        body.columnconfigure(0, minsize=170)
         body.columnconfigure(1, weight=1)
+        body.columnconfigure(2, minsize=90)
         body.columnconfigure(3, weight=1)
 
+        def _sync_scroll(_event=None):
+            scroll_canvas.configure(
+                scrollregion=scroll_canvas.bbox("all"))
+            scroll_canvas.itemconfigure(
+                body_window,
+                width=max(scroll_canvas.winfo_width() - 36, 560))
+            body.pack_configure(padx=18, pady=14) \
+                if False else None
+
+        body.bind("<Configure>", _sync_scroll)
+        scroll_canvas.bind("<Configure>", _sync_scroll)
+
+        def _on_wheel(event):
+            if scroll_canvas.bbox("all") is None:
+                return
+            content_h = scroll_canvas.bbox("all")[3]
+            if content_h <= scroll_canvas.winfo_height() + 4:
+                scroll_canvas.yview_moveto(0)
+                return
+            if getattr(event, "num", None) == 4:
+                scroll_canvas.yview_scroll(-3, "units")
+            elif getattr(event, "num", None) == 5:
+                scroll_canvas.yview_scroll(3, "units")
+            elif getattr(event, "delta", 0):
+                scroll_canvas.yview_scroll(
+                    -3 if event.delta > 0 else 3, "units")
+
+        dialog.bind_all("<MouseWheel>", _on_wheel)
+        dialog.bind_all("<Button-4>", _on_wheel)
+        dialog.bind_all("<Button-5>", _on_wheel)
+        dialog.bind("<Destroy>", lambda _e: (
+            dialog.unbind_all("<MouseWheel>"),
+            dialog.unbind_all("<Button-4>"),
+            dialog.unbind_all("<Button-5>")), add="+")
+
         def label(parent, text, row, col=0):
-            tk.Label(parent, text=text, bg=BG, fg=MUTED).grid(
+            tk.Label(parent, text=text, bg=BG, fg=MUTED,
+                     wraplength=165, justify="left").grid(
                 row=row, column=col, sticky="w", padx=(0, 8), pady=3)
 
         def entry(parent, key, row, col=1, span=1):
@@ -4876,6 +4948,9 @@ def run_gui(open_file: str | None = None) -> int:
                             if meta.get(key) and not (update_of and key == "name"):
                                 vars_[key].set(str(meta[key]))
                         terminal_var.set(bool(meta.get("terminal")))
+                        inspect_state["kind"] = info.get("kind", "")
+                        inspect_state["native_match"] = native_match_warning(
+                            info.get("kind", ""))
                         inspect_state["sample_files"] = info.get(
                             "sample_files", [])
                         inspect_state["files"] = info.get("files", 0)
@@ -4942,7 +5017,9 @@ def run_gui(open_file: str | None = None) -> int:
 
         # --- pengaturan lanjutan (terlipat) --- #
         advanced = tk.Frame(body, bg=BG)
+        advanced.columnconfigure(0, minsize=170)
         advanced.columnconfigure(1, weight=1)
+        advanced.columnconfigure(2, minsize=90)
         advanced.columnconfigure(3, weight=1)
         # Panel lanjutan menempati baris DI BAWAH tombolnya; baris-baris
         # sesudahnya (progress/log/tombol) digeser lewat row di bawah.
@@ -4955,16 +5032,13 @@ def run_gui(open_file: str | None = None) -> int:
                 advanced.grid(row=advanced_row, column=0, columnspan=4,
                               sticky="ew")
                 advanced_btn.configure(text=tr("▾  Pengaturan lanjutan"))
-                # Beri ruang: kotak log menyusut, dialog memanjang sebisa
-                # layar supaya tombol Batal/Konversi tetap terlihat.
-                log_box.configure(height=2)
-                dialog.geometry(
-                    f"700x{min(920, root.winfo_screenheight() - 40)}")
+                # Isi dialog sekarang bisa digulir; bawa panel lanjutan
+                # ke pandangan tanpa mengubah ukuran dialog.
+                dialog.after(50, lambda: scroll_canvas.yview_moveto(0.45))
             else:
                 advanced.grid_remove()
                 advanced_btn.configure(text=tr("▸  Pengaturan lanjutan"))
-                log_box.configure(height=6)
-                dialog.geometry(f"700x{height}")
+                dialog.after(50, lambda: scroll_canvas.yview_moveto(0))
 
         advanced_btn = ttk.Button(body, text=tr("▸  Pengaturan lanjutan"),
                                   command=toggle_advanced)
@@ -5013,8 +5087,8 @@ def run_gui(open_file: str | None = None) -> int:
                      pady=(8, 10))
         body.rowconfigure(row, weight=1)
         row += 1
-        buttons = tk.Frame(body, bg=BG)
-        buttons.grid(row=row, column=0, columnspan=4, sticky="e")
+        buttons = tk.Frame(footer, bg=BG)
+        buttons.pack(side="right")
 
         def cancel_dialog():
             if vars_["source"].get().strip() and not ask_confirm(
@@ -5051,7 +5125,10 @@ def run_gui(open_file: str | None = None) -> int:
             if not vars_["source"].get().strip():
                 preview_var.set("Pratinjau hasil muncul setelah berkas dipilih.")
             elif chosen:
-                text = ("Akan dibuat: " + ", ".join(chosen) +
+                text = ""
+                if inspect_state.get("native_match"):
+                    text += "⚠ " + inspect_state["native_match"] + "\n"
+                text += ("Akan dibuat: " + ", ".join(chosen) +
                         f"\nDi folder {vars_['out'].get()} · terpasang sebagai "
                         f"/usr/bin/{name} (payload di /opt/{name} bila tarball "
                         "longgar)")

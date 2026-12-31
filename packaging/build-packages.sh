@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="${VERSION:-2.8.0}"
+VERSION="${VERSION:-2.8.1}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
